@@ -160,48 +160,23 @@ coordinator can be restarted without waiting for TCP connections to expire.
 
 ## Test
 
-Install the development dependencies, then run the same checks used by GitHub
-Actions:
-
-```shell
-python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
-python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
-python -m pytest tests/performance -m performance -rA
-python -m mkdocs build --strict
-python -m playwright install chromium
-python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
-```
-
-The coverage gate fails below the repository threshold and publishes HTML/XML
-reports. The performance test drives durable events through both SQLite queues,
-enforces `config/performance.json`, and publishes JSON plus `cProfile` output.
-MkDocs renders the repository documentation in strict mode. The E2E test
-launches the real coordinator with a temporary replay stream and
-uses Chromium to verify that an event reaches the rendered dashboard after
-ingestion, detection, and dry-run publication. The `Checks` workflow runs lint,
-coverage on Python 3.11 and 3.13, documentation, the throughput regression, and
-Chromium E2E as separate jobs. Any Pylint finding enabled in `pyproject.toml`
-returns a nonzero status and fails the lint job. The stable `Required quality
-gate` status aggregates every job for branch protection.
+Run the complete local gate (lint, coverage, throughput, strict docs, Chromium
+E2E) before opening a pull request. The canonical commands, thresholds, and
+gate semantics are maintained in [`AGENTS.md`](AGENTS.md#development-commands),
+[`CONTRIBUTING.md`](CONTRIBUTING.md#pull-requests), and
+[`documentation/quality-gates.md`](documentation/quality-gates.md).
 
 ## Current boundaries
 
-- `Bluesky_interface` owns the post database and stream cursor.
-- `spoiler_interface` owns the label database.
-- Detector workers receive logical items from `SpoilerWorkerInterface`; the
-  pure `isSpoiler` function has no database or transaction knowledge.
-- Label results are written through a bounded asynchronous sink, with positive
-  source jobs acknowledged only after their label is durable.
-- Worker leases expire and are redelivered after crashes.
-- Queue IDs and label IDs are deterministic, making repeated queue insertion
-  idempotent. A live publishing client must also use the job ID as its
-  idempotency key where the labeling service supports one.
-- The SQLite databases must live on a local disk, not a network filesystem.
-- The post queue is deterministically sharded according to
-  `databases.post_shards`; changing the count triggers startup rectification.
-- The label queue is deterministically sharded according to
-  `databases.label_shards`; changing the count rectifies its backlog and
-  published-label history before publishers start.
-- The detector is currently in throughput mode and returns positive immediately
-  for every post. The keyword implementation remains present but bypassed.
+Component ownership, delivery invariants, and metric definitions are canonical
+in [`AGENTS.md`](AGENTS.md); component design is in
+[`architecture.md`](architecture.md). In brief:
+
+- Queue delivery is at least once with deterministic job IDs; positive results
+  are durably queued before the source post is acknowledged.
+- The post and label queues are sharded by `databases.post_shards` and
+  `databases.label_shards`; changing a count triggers startup rectification.
+- SQLite databases must live on a local disk, not a network filesystem.
+- The detector performs real case-insensitive whole-word matching against
+  `config/spoiler_tags.json`.
 - Live Bluesky label publication remains an explicit integration task.

@@ -2,6 +2,9 @@
 
 ## Overview
 
+Operational rules, delivery invariants, metric definitions, and quality gates
+are canonical in [`AGENTS.md`](AGENTS.md); this document explains the design.
+
 The system reads posts from the Bluesky firehose, detects whether they contain
 spoilers, and publishes labels for posts that are classified as spoilers.
 
@@ -56,6 +59,7 @@ origin. SQLite databases and pipeline control operations remain private.
 
 ```text
 .
+|-- AGENTS.md
 |-- architecture.md
 |-- coordinator.py
 |-- config/
@@ -198,10 +202,8 @@ negative result is acknowledged and discarded. A positive result is
 acknowledged only after its label job has been durably enqueued. A full result
 buffer applies backpressure instead of allowing unbounded memory or leases.
 
-The first-pass implementation runs in throughput mode: detection returns
-positive immediately for every post so queue and publisher capacity can be
-measured without classification cost. Real spoiler logic will replace this
-early return later.
+Classification is case-insensitive whole-word keyword matching against
+`config/spoiler_tags.json`. Benchmarks and demos must not bypass it.
 
 The term *detector* is used here instead of *labeler* to distinguish content
 classification from the AT Protocol labeling service that publishes labels.
