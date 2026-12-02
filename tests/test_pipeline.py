@@ -427,6 +427,32 @@ def test_detector_handoff_is_idempotent(tmp_path: Path) -> None:
     assert labels.metrics()["enqueued_total"] == 1
 
 
+def test_negative_results_complete_without_label_jobs(tmp_path: Path) -> None:
+    posts = PostQueue(tmp_path / "posts.sqlite3")
+    labels = LabelQueue(tmp_path / "labels.sqlite3")
+    detector = KeywordSpoilerDetector(["spoiler"])
+    job = post_job(text="An ordinary observation")
+    posts.enqueue_and_checkpoint([job], stream_id="test-stream", sequence=1)
+    with SpoilerWorkerInterface(
+        posts, labels, "negative-worker",
+        label_value=detector.label_value, detector_version=detector.version,
+    ) as worker:
+        counts = detect_once(worker, detector)
+        persisted = worker.flush()
+
+    assert counts == {"claimed": 1, "positive": 0, "negative": 1, "failed": 0}
+    assert persisted == {"positive": 0, "negative": 1, "failed": 0}
+    metrics = posts.metrics(window_seconds=60)
+    assert metrics["ingested_total"] == 1
+    assert metrics["acknowledged_total"] == 1
+    assert metrics["available"] == 0
+    assert metrics["dead"] == 0
+    assert metrics["detection_rate_per_second"] == 1 / 60
+    assert metrics["label_rate_per_second"] == 0
+    assert labels.metrics()["enqueued_total"] == 0
+    assert labels.claim("negative-observer") == []
+
+
 @pytest.mark.parametrize(
     ("text", "expected_tags"),
     [
