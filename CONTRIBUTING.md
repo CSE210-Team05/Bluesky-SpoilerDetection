@@ -101,16 +101,9 @@ Before submitting a pull request:
 1. Ensure your changes address the associated GitHub issue.
 2. Follow the Conventional Commits format.
 3. Install development dependencies with `python -m pip install -r requirements.txt`.
-4. Run the required checks:
-
-   ```shell
-   python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
-   python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
-   python -m pytest tests/performance -m performance -rA
-   python -m mkdocs build --strict
-   python -m playwright install chromium
-   python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
-   ```
+4. Run the required checks listed in
+   [`AGENTS.md`](AGENTS.md#development-commands) (lint, coverage, throughput,
+   strict documentation build, and Chromium E2E).
 
 5. Verify that your changes work as expected.
 6. Include a description of the changes made.
@@ -120,7 +113,8 @@ The GitHub Actions `Checks` workflow runs lint, coverage-enforced tests,
 documentation rendering, a throughput regression, and browser E2E jobs for
 every pull request. A Pylint finding, coverage regression, documentation
 warning, or throughput result below `config/performance.json` is a check
-failure, not a warning. Coverage reports, rendered documentation, browser
+failure, not a warning. The stable `Required quality gate` status aggregates
+them; never bypass or weaken it. Coverage reports, rendered documentation, browser
 traces, and performance profiles are retained as workflow artifacts.
 
 For additional details, refer to the [official specification](https://www.conventionalcommits.org/en/v1.0.0/).
