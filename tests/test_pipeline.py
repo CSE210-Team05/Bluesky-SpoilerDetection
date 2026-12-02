@@ -515,7 +515,14 @@ def test_publisher_acknowledges_success(tmp_path: Path) -> None:
     client = RecordingClient()
 
     result = publish_once(labels, client, "publisher-a")
-    assert result == {"claimed": 1, "published": 1, "failed": 0}
+    assert result == {
+        "claimed": 1,
+        "published": 1,
+        "failed": 0,
+        "dead_lettered": 0,
+        "deferred": 0,
+        "pause_seconds": 0.0,
+    }
     assert client.jobs == [job]
     assert labels.metrics()["published_total"] == 1
     assert not labels.enqueue(job)

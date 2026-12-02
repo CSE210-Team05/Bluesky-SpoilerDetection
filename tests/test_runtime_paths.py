@@ -405,7 +405,14 @@ def test_publisher_retries_client_and_lease_failures(tmp_path: Path) -> None:
     result = publisher.process_once(
         labels, FailingClient(), "publisher", retry_delay_seconds=0
     )
-    assert result == {"claimed": 1, "published": 0, "failed": 1}
+    assert result == {
+        "claimed": 1,
+        "published": 0,
+        "failed": 1,
+        "dead_lettered": 0,
+        "deferred": 0,
+        "pause_seconds": 0.0,
+    }
     assert labels.metrics()["retried_total"] == 1
 
     class LostLeaseQueue:
