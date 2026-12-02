@@ -72,7 +72,7 @@ actually runs.
    **Spoiler Interface** section. Preserve the separation between pure
    classification and queue ownership. Correct its function signature to
    `isSpoiler(item, detector) -> (id, bool)`.
-3. Explain the benchmark separately: version 2 uses matching input so every
+3. **DONE** — Explain the benchmark separately: version 2 uses matching input so every
    event is positive through real classification. An all-positive workload
    does not mean production classification is bypassed.
 4. Search the relevant documentation for other detector-bypass claims and
