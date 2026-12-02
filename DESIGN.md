@@ -106,7 +106,7 @@ on assertion failure; terminating only the coordinator can bypass its cleanup.
 1. **DONE** — Extend `tests/test_runtime_paths.py` with a mixed replay fixture containing
    positive, negative, and ignored events. Use temporary tag configuration and
    temporary queue paths; exercise the real reader and detector interfaces.
-2. Extend the existing controlled WebSocket fixture to feed known positive and
+2. **DONE** — Extend the existing controlled WebSocket fixture to feed known positive and
    negative create events into real post queues and the real detector. Mock
    transport only; keep parsing, classification, and persistence real.
 3. Compare replay and WebSocket results for the same accepted inputs. Assert
