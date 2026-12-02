@@ -442,11 +442,17 @@ def test_keyword_detector_matches_labels_without_substring_false_positives(
     assert result.matched_tags == expected_tags
 
 
-def test_detector_function_returns_only_id_and_decision(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("text", "expected_decision"),
+    [("This contains a spoiler", True), ("An ordinary observation", False)],
+)
+def test_detector_function_returns_only_id_and_decision(
+    tmp_path: Path, text: str, expected_decision: bool
+) -> None:
     posts = PostQueue(tmp_path / "posts.sqlite3")
     labels = LabelQueue(tmp_path / "labels.sqlite3")
     detector = KeywordSpoilerDetector(["spoiler"])
-    job = post_job()
+    job = post_job(text=text)
     posts.enqueue_and_checkpoint([job], stream_id="test-stream", sequence=1)
 
     with SpoilerWorkerInterface(
@@ -461,7 +467,10 @@ def test_detector_function_returns_only_id_and_decision(tmp_path: Path) -> None:
         worker_interface.submit_result(identifier, decision)
 
     assert identifier == item.id
-    assert decision is True
+    assert identifier.job_id == job.job_id
+    assert identifier.post_uri == job.post_uri
+    assert identifier.post_cid == job.post_cid
+    assert decision is expected_decision
 
 
 def test_label_write_does_not_block_classification_worker(
