@@ -191,7 +191,7 @@ turn an error into a positive, or create a second logical label.
 
 ### Implementation Plan
 
-Add focused scenarios to the existing pipeline/runtime tests, using temporary
+**DONE** — Add focused scenarios to the existing pipeline/runtime tests, using temporary
 databases, public queue APIs, controlled clocks, and synchronization events:
 
 | Scenario | Required assertion |
