@@ -453,6 +453,54 @@ def test_negative_results_complete_without_label_jobs(tmp_path: Path) -> None:
     assert labels.claim("negative-observer") == []
 
 
+def test_mixed_classification_across_post_and_label_shards(tmp_path: Path) -> None:
+    posts = ShardedPostQueue(rectify_post_shards(tmp_path / "posts.sqlite3", 3))
+    labels = ShardedLabelQueue(rectify_label_shards(tmp_path / "labels.sqlite3", 2))
+    detector = KeywordSpoilerDetector(["spoiler"], version="sharded-v1")
+    jobs = [
+        post_job(sequence, "SPOILER!" if sequence % 2 else "An ordinary observation")
+        for sequence in range(1, 13)
+    ]
+    for job in jobs:
+        assert posts.enqueue_and_checkpoint(
+            [job], stream_id="test-stream", sequence=job.sequence
+        ) == 1
+    assert all(shard.metrics()["ingested_total"] > 0 for shard in posts.shards)
+
+    totals = {"claimed": 0, "positive": 0, "negative": 0, "failed": 0}
+    for index, shard in enumerate(posts.shards):
+        with SpoilerWorkerInterface(
+            shard, labels, f"sharded-worker-{index}",
+            label_value=detector.label_value, detector_version=detector.version,
+        ) as worker:
+            counts = detect_once(worker, detector, batch_size=len(jobs))
+            assert worker.flush() == {
+                "positive": counts["positive"], "negative": counts["negative"], "failed": 0,
+            }
+        for name, value in counts.items():
+            totals[name] += value
+
+    assert totals == {"claimed": 12, "positive": 6, "negative": 6, "failed": 0}
+    metrics = posts.metrics()
+    assert metrics["ingested_total"] == metrics["acknowledged_total"] == 12
+    assert metrics["available"] == metrics["dead"] == 0
+    assert metrics["detection_rate_per_second"] == pytest.approx(12 / 60)
+    assert metrics["label_rate_per_second"] == pytest.approx(6 / 60)
+    assert labels.metrics()["enqueued_total"] == 6
+    assert labels.metrics()["dead"] == 0
+    assert all(shard.metrics()["enqueued_total"] > 0 for shard in labels.shards)
+    claimed = labels.claim("sharded-observer", limit=12)
+    assert len(claimed) == 6
+    assert {
+        (delivery.job.post_uri, delivery.job.post_cid, delivery.job.label_value)
+        for delivery in claimed
+    } == {
+        (job.post_uri, job.post_cid, "spoiler") for job in jobs if job.sequence % 2
+    }
+    assert all(delivery.job.detector_version == "sharded-v1" for delivery in claimed)
+    assert all(delivery.job.pipeline_started_at == 100.0 for delivery in claimed)
+
+
 @pytest.mark.parametrize(
     ("text", "expected_tags"),
     [
