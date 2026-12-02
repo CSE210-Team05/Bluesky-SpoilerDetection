@@ -35,7 +35,7 @@ operators configure it, and the limitations of the keyword MVP.
    `app.bsky.feed.post` create events, with classification of record text.
    Updates, deletes, image contents, and other collections are outside this
    processing path.
-2. Document literal, case-insensitive whole-word matching and positive/negative
+2. **DONE** — Document literal, case-insensitive whole-word matching and positive/negative
    decisions. Explain that matching a keyword is the MVP's classification rule,
    rather than proof that the text reveals a story outcome.
 3. Add configuration instructions to `documentation/operations.md` for the
