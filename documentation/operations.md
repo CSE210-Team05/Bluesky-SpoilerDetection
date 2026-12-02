@@ -79,6 +79,27 @@ file on each snapshot refresh, normally about every 0.5 seconds, and the browser
 polls once per second. A failed refresh retains the last good snapshot. Thus
 the dashboard values cannot confirm the rules already loaded by a worker.
 
+### Applying rule changes and recording configuration
+
+Workers load rules at startup. Apply rule changes with a coordinator restart:
+
+1. Stop the coordinator with `Ctrl-C` and wait for it and all child processes
+   to exit.
+2. Edit the tag file selected by `detectors.tag_config`. If metrics are enabled,
+   keep `metrics.tag_config` pointing at the same file.
+3. Record the selected pipeline and tag-file paths and the normalized detector
+   configuration for verification: the ordered `tags` after trimming, dropping
+   blanks, and removing exact duplicates, plus the effective `label_value` and
+   `version`, including defaults described above. Retain this record with the
+   verification results.
+4. Start the coordinator again with the same pipeline configuration. For the
+   custom configuration above, use
+   `python coordinator.py --config pipeline-custom.json`.
+
+Keep the tag file unchanged from recording its configuration through the end
+of verification so every worker loads the same rules. Hot reload and scheduled
+rule changes are separate work; a dashboard refresh does not reload workers.
+
 ## Dashboard and health
 
 The coordinator serves the dashboard and JSON metrics from the same loopback
