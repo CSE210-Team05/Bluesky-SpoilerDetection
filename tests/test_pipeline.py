@@ -420,15 +420,26 @@ def test_detector_handoff_is_idempotent(tmp_path: Path) -> None:
     assert not labels.enqueue(duplicate)
 
 
-def test_keyword_detector_matches_labels_without_substring_false_positives() -> None:
+@pytest.mark.parametrize(
+    ("text", "expected_tags"),
+    [
+        ("SPOILER!", ("spoiler",)),
+        ("(spoiler)", ("spoiler",)),
+        ("The finale is here", ("finale",)),
+        ("The FINALE spoiler is here", ("spoiler", "finale")),
+        ("This spoilerish word is harmless", ()),
+        ("spoiler_2", ()),
+        ("An ordinary observation", ()),
+        ("", ()),
+    ],
+)
+def test_keyword_detector_matches_labels_without_substring_false_positives(
+    text: str, expected_tags: tuple[str, ...]
+) -> None:
     detector = KeywordSpoilerDetector(["spoiler", "finale"])
-
-    positive = detector.detect("The FINALE spoiler is here")
-
-    assert positive.is_spoiler is True
-    assert positive.matched_tags == ("spoiler", "finale")
-    assert detector.detect("This spoilerish word is harmless").is_spoiler is False
-    assert detector.detect("No configured label appears here").is_spoiler is False
+    result = detector.detect(text)
+    assert result.is_spoiler is bool(expected_tags)
+    assert result.matched_tags == expected_tags
 
 
 def test_detector_function_returns_only_id_and_decision(tmp_path: Path) -> None:
