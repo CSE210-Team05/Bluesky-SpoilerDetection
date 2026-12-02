@@ -163,7 +163,7 @@ order that prevents positive-label loss.
    Also verify configured literal punctuation, trimmed/deduplicated tags, and
    an empty tag list using the existing configuration-loading tests. Keep
    expectations aligned with the current word-boundary rule.
-2. Extend `test_detector_function_returns_only_id_and_decision` to cover a
+2. **DONE** — Extend `test_detector_function_returns_only_id_and_decision` to cover a
    negative result and verify the returned input identifier is unchanged.
 3. Extend `test_detector_handoff_is_idempotent` to assert the positive post's
    URI, CID, label value, detector version, and original reader timestamp.
