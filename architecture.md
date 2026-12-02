@@ -171,6 +171,12 @@ continues rather than creating an empty parallel queue.
 
 SQLite runs in WAL mode on a local disk. Queue operations use short
 transactions, a busy timeout, indexed job states, and expiring worker leases.
+Each writing queue instance retains an idle WAL connection so closing a short
+operation does not checkpoint the entire WAL. Operation connections use `FULL`
+synchronization; the anchor holds no transaction or reader lock. Queue and
+sharded-facade `close()` methods release these process-local anchors before
+rectification. Read-only `migrate=False` adapters open no anchors.
+
 The reader inserts accepted post jobs and advances its stored stream cursor in
 the same transaction so it cannot checkpoint past work that was not durably
 queued.
