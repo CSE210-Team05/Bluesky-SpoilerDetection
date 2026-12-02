@@ -31,7 +31,7 @@ operators configure it, and the limitations of the keyword MVP.
 
 ### Implementation Plan
 
-1. Document the reader's scope in `documentation/pipeline.md`: new
+1. **DONE** — Document the reader's scope in `documentation/pipeline.md`: new
    `app.bsky.feed.post` create events, with classification of record text.
    Updates, deletes, image contents, and other collections are outside this
    processing path.
