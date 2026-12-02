@@ -186,86 +186,73 @@ def test_jetstream_url_and_receive_validate_inputs() -> None:
         asyncio.run(post_fetcher.receive_jetstream_message(SimpleNamespace(), 0))
 
 
+class _ControlledSocket:
+    def __init__(self, messages: list[str | bytes]):
+        self.messages = list(messages)
+
+    async def recv(self) -> str | bytes:
+        return self.messages.pop(0)
+
+
+class _ControlledConnection:
+    def __init__(self, socket: _ControlledSocket | None = None, error: Exception | None = None):
+        self.socket = socket
+        self.error = error
+
+    async def __aenter__(self) -> _ControlledSocket:
+        if self.error is not None:
+            raise self.error
+        assert self.socket is not None
+        return self.socket
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+
 def test_live_reader_rotates_endpoints_and_records_invalid_messages(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class RecordingQueue:
-        def __init__(self) -> None:
-            self.cursor = None
-            self.connection_states: list[tuple[bool, bool]] = []
-            self.invalid = 0
-
-        def get_cursor(self, _stream_id: str) -> int | None:
-            return self.cursor
-
-        def set_stream_connected(
-            self, _stream_id: str, connected: bool, *, reconnect: bool = False
-        ) -> None:
-            self.connection_states.append((connected, reconnect))
-
-        def record_invalid_event(self, _stream_id: str) -> None:
-            self.invalid += 1
-
-        def enqueue_and_checkpoint(
-            self,
-            jobs: list,
-            *,
-            stream_id: str,
-            sequence: int,
-            source_event_at: float | None = None,
-        ) -> int:
-            del stream_id, source_event_at
-            self.cursor = sequence
-            return len(jobs)
-
-    class Socket:
-        def __init__(self) -> None:
-            self.messages = [json.dumps(_event()).encode(), "[]"]
-
-        async def recv(self) -> str | bytes:
-            return self.messages.pop(0)
-
-    class Connection:
-        def __init__(self, socket: Socket | None = None, error: Exception | None = None):
-            self.socket = socket
-            self.error = error
-
-        async def __aenter__(self):
-            if self.error is not None:
-                raise self.error
-            return self.socket
-
-        async def __aexit__(self, *_args: object) -> None:
-            return None
+    monkeypatch.setattr("time.time", lambda: 1000.0)
+    posts, labels, tag_config = _runtime_queues(tmp_path)
+    messages: list[str | bytes] = [json.dumps(event).encode() for event in _mixed_runtime_events()]
+    messages.append("[]")
 
     attempts = 0
+    connection_states: list[bool] = []
 
-    def connect(_url: str, **_kwargs: object) -> Connection:
+    class ObservedSocket(_ControlledSocket):
+        async def recv(self) -> str | bytes:
+            connection_states.append(bool(posts.metrics()["stream_connected"]))
+            return await super().recv()
+
+    def connect(_url: str, **_kwargs: object) -> _ControlledConnection:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            return Connection(error=OSError("first endpoint unavailable"))
-        return Connection(socket=Socket())
+            return _ControlledConnection(error=OSError("first endpoint unavailable"))
+        return _ControlledConnection(socket=ObservedSocket(messages))
 
     async def no_sleep(_seconds: float) -> None:
         return None
 
     monkeypatch.setattr("websockets.asyncio.client.connect", connect)
     monkeypatch.setattr(post_fetcher.asyncio, "sleep", no_sleep)
-    queue = RecordingQueue()
     result = asyncio.run(
         post_fetcher.run_live_reader(
-            post_fetcher.PostReader(queue, "runtime"),  # type: ignore[arg-type]
+            post_fetcher.PostReader(posts, "runtime-mixed"),
             ["wss://one.test/subscribe", "wss://two.test/subscribe"],
-            max_events=2,
+            max_events=len(messages),
             initial_backoff=0.01,
         )
     )
 
-    assert result == {"received": 2, "accepted": 1, "invalid": 1}
-    assert queue.invalid == 1
+    assert result == {"received": 8, "accepted": 3, "invalid": 1}
+    assert posts.metrics()["stream_invalid_total"] == 1
+    assert posts.metrics()["stream_connected"] is False
+    assert posts.get_cursor("runtime-mixed") == 7
     assert attempts == 2
-    assert queue.connection_states == [(False, False), (True, False), (False, False)]
+    assert connection_states == [True] * 8
+    _assert_mixed_runtime_result(_classify_runtime_posts(posts, labels, tag_config))
 
 
 def test_live_reader_rejects_empty_endpoint_list() -> None:
