@@ -41,7 +41,9 @@ operators configure it, and the limitations of the keyword MVP.
 3. Add configuration instructions to `documentation/operations.md` for the
    `tags`, `label_value`, and `version` fields in `config/spoiler_tags.json`.
    Explain `detectors.tag_config` in a custom pipeline configuration and
-   `python coordinator.py --config <pipeline-config.json>`.
+   `python coordinator.py --config <pipeline-config.json>`. If metrics are
+   enabled, point `metrics.tag_config` at the same file so the dashboard
+   describes the rules the workers actually loaded.
 4. State that workers load rules at startup: applying configuration changes
    requires a coordinated restart. Hot reload and scheduling are separate work.
 5. Use synthetic positive and negative examples. Document known contextual
@@ -65,7 +67,8 @@ actually runs.
    `KeywordSpoilerDetector.detect` and `isSpoiler`.
 2. Replace the corresponding throughput-mode paragraph in architecture's
    **Spoiler Interface** section. Preserve the separation between pure
-   classification and queue ownership.
+   classification and queue ownership. Correct its function signature to
+   `isSpoiler(item, detector) -> (id, bool)`.
 3. Explain the benchmark separately: version 2 uses matching input so every
    event is positive through real classification. An all-positive workload
    does not mean production classification is bypassed.
@@ -85,6 +88,14 @@ without per-post manual action.
 
 ### Implementation Plan
 
+For subprocess checks, use the selected environment's Python executable and
+the repository root as the working directory. Create a validated temporary
+pipeline configuration with absolute database and tag-file paths, small shard
+counts, and at least one detector/publisher per configured shard. Keep
+publishers in dry-run mode. Disable metrics or use an unused loopback port;
+disable browser auto-opening. Bound each run with a wall-clock timeout and
+stop all child processes in fixture cleanup, including on assertion failure.
+
 1. Extend `tests/test_runtime_paths.py` with a mixed replay fixture containing
    positive, negative, and ignored events. Use temporary tag configuration and
    temporary queue paths; exercise the real reader and detector interfaces.
@@ -97,15 +108,21 @@ without per-post manual action.
 4. Test custom configuration with a keyword absent from the default file so
    the checks detect an incorrectly wired `detectors.tag_config` path.
 5. Run a bounded coordinator replay with temporary configuration and dry-run
-   publishers. Verify successful completion and drained queues; verify that
-   only matching posts appear in dry-run output. Inspect durable handoff in
-   interface tests before publishers consume the label jobs.
+   publishers. Assert every unique accepted post is acknowledged, both queues
+   have zero dead jobs, and the unique dry-run outputs match the expected
+   positive URI/CID/label identities. Check drained queues as an additional
+   condition: depth excludes dead jobs and cannot prove completion by itself.
+   Inspect durable handoff in interface tests before publishers consume jobs.
 6. Record a bounded public Jetstream smoke run using
    `python coordinator.py --config <temporary-config.json> --max-events 100`.
-   Point every database at a fresh temporary directory and disable browser
-   auto-opening. Record accepted/completed counts and configuration. A live
-   sample need not contain a matching keyword; controlled fixtures establish
-   positive behavior. Report unavailable live access as unverified.
+   The limit counts Jetstream messages, not accepted posts, and does not bound
+   reconnect time or queue draining; retain the harness's wall-clock timeout.
+   Read final lifetime counters through the owning queue interfaces after
+   shutdown. Require at least one accepted post, acknowledgements equal to
+   accepted posts, and zero dead jobs in both queues. Record configuration and
+   results. The sample need not contain a matching keyword; controlled
+   fixtures establish positive behavior. Report missing live access, timeout,
+   or a sample with no accepted posts as unverified.
 
 Completion evidence: deterministic tests prove both reader modes feed the
 configured classifier, and the bounded live run demonstrates actual intake
@@ -147,6 +164,9 @@ order that prevents positive-label loss.
    `flush`, the label is claimable and the source is completed.
 5. Verify negatives are acknowledged with no label job. Keep classifier
    throughput, positive output, and source completion assertions separate.
+6. Repeat a mixed handoff case through `ShardedPostQueue` and
+   `ShardedLabelQueue`, choosing identities that exercise multiple shards.
+   Assert aggregate completion and exact positive identities across shards.
 
 Completion evidence: the tests assert observable decisions, durable output,
 identity preservation, and commit-before-acknowledgement ordering.
@@ -171,12 +191,20 @@ databases, public queue APIs, controlled clocks, and synchronization events:
 | Worker loses its lease before completion | A replacement worker can reclaim the source; the old worker cannot acknowledge the replacement's lease. |
 | Duplicate input or repeated positive delivery | Deterministic identities prevent a second logical label, including across worker recreation. |
 
-Wait for asynchronous persistence through `SpoilerWorkerInterface.flush` before
-asserting durable outcomes. Use existing `now` parameters or controlled clocks
-for lease and retry boundaries instead of long sleeps. Exercise failure points
-through owning interface methods; keep SQL out of consumers. Assert documented
-dead-job behavior when retry limits are exhausted rather than claiming every
-failed input will eventually succeed.
+Separate checkpoint replay from detector redelivery: replaying input may be
+discarded at the durable cursor before classification. To verify label
+idempotency, force a source-acknowledgement failure after the label commits,
+reclaim that unacknowledged source, and confirm the second handoff attempts
+enqueue while retaining one logical label.
+
+Use synchronization events for assertions while writes are blocked, and call
+`SpoilerWorkerInterface.flush` only after releasing them to inspect durable
+outcomes. Release blocked writers and close interfaces in `finally` cleanup so
+a failed assertion cannot hang the test. Use existing `now` parameters or
+controlled clocks for lease and retry boundaries instead of long sleeps.
+Exercise failure points through owning interface methods; keep SQL out of
+consumers. Assert documented dead-job behavior when retry limits are exhausted
+rather than claiming every failed input will eventually succeed.
 
 Completion evidence: recovery tests cover each failure window, preserve pending
 or dead work appropriately, and retain exactly one logical positive result.
@@ -230,6 +258,11 @@ required checks, and merged implementation linked to the issue. Writing this
 design alone does not complete any runtime verification.
 
 ## Implementation order
+
+Before test work, prepare a Python 3.11-or-newer development environment, install
+`requirements.txt`, and run the existing focused detector/handoff tests to
+record a baseline. Run subsequent commands from the repository root using that
+environment. Baseline failures need to be understood before assessing new ones.
 
 Complete sections 1–2 first, then build the deterministic matching and handoff
 checks in section 4. Use those fixtures for the reader-mode checks in section 3,
