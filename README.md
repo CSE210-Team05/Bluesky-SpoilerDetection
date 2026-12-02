@@ -175,6 +175,10 @@ python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
 The coverage gate fails below the repository threshold and publishes HTML/XML
 reports. The performance test drives durable events through both SQLite queues,
 enforces `config/performance.json`, and publishes JSON plus `cProfile` output.
+Benchmark version 2 uses input that matches the configured benchmark tag, so
+every event is positive through real keyword classification. Its all-positive
+workload exercises the complete durable label and publisher path; production
+classification uses the configured tags and can return negative decisions.
 MkDocs renders the repository documentation in strict mode. The E2E test
 launches the real coordinator with a temporary replay stream and
 uses Chromium to verify that an event reaches the rendered dashboard after
