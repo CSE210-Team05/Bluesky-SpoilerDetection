@@ -109,7 +109,7 @@ on assertion failure; terminating only the coordinator can bypass its cleanup.
 2. **DONE** — Extend the existing controlled WebSocket fixture to feed known positive and
    negative create events into real post queues and the real detector. Mock
    transport only; keep parsing, classification, and persistence real.
-3. Compare replay and WebSocket results for the same accepted inputs. Assert
+3. **DONE** — Compare replay and WebSocket results for the same accepted inputs. Assert
    decisions, completed post counts, and the exact positive label identities.
    Ignored events must not become detector jobs.
 4. Test custom configuration with a keyword absent from the default file so
