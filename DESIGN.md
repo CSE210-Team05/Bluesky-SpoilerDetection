@@ -76,7 +76,7 @@ actually runs.
 3. **DONE** — Explain the benchmark separately: version 2 uses matching input so every
    event is positive through real classification. An all-positive workload
    does not mean production classification is bypassed.
-4. Search the relevant documentation for other detector-bypass claims and
+4. **DONE** — Search the relevant documentation for other detector-bypass claims and
    correct statements about this behavior. Check consistency with `AGENTS.md`,
    which already records real keyword matching.
 
