@@ -1,5 +1,16 @@
 # Pipeline
 
+## Supported input
+
+Both the live Jetstream reader and JSON Lines replay accept only new
+`app.bsky.feed.post` records from commit events with a `create` operation.
+The reader places the post's `record.text` in the durable post queue; detector
+workers classify that text.
+
+Updates, deletes, and events for other collections do not become detector
+jobs. Image contents are outside this processing path: a post with an image
+is classified using its record text only.
+
 ## Component ownership
 
 | Component | Responsibility | Durable state |
