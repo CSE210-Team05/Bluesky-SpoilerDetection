@@ -83,10 +83,38 @@ def test_post_queue_checkpoints_and_deduplicates(tmp_path: Path) -> None:
     redelivered = queue.claim("worker-b", now=108.0)
     assert redelivered[0].job.job_id == job.job_id
     assert redelivered[0].attempt_count == 2
-    assert queue.acknowledge(job.job_id, "worker-b", outcome="positive", now=109.0)
+    assert queue.acknowledge(
+        job.job_id, "worker-b", outcome="positive", attempt_count=redelivered[0].attempt_count, now=109.0,
+    )
     assert queue.metrics(now=110.0)["available"] == 0
     assert queue.enqueue_and_checkpoint([job], stream_id="test-stream", sequence=1, now=111.0) == 0
     assert queue.metrics(now=112.0)["available"] == 0
+
+
+@pytest.mark.parametrize("replacement_worker", ["old", "new"])
+@pytest.mark.parametrize("operation", ["acknowledge", "retry"])
+def test_stale_claim_cannot_modify_replacement_lease(
+    tmp_path: Path, replacement_worker: str, operation: str,
+) -> None:
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts:
+        job = post_job()
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1, now=100)
+        old = posts.claim("old", now=101, lease_seconds=1)[0]
+        replacement = posts.claim(replacement_worker, now=103, lease_seconds=10)[0]
+        assert replacement.attempt_count == old.attempt_count + 1
+        if operation == "acknowledge":
+            assert not posts.acknowledge(
+                job.job_id, "old", outcome="positive", attempt_count=old.attempt_count, now=104,
+            )
+        else:
+            assert not posts.retry(job.job_id, "old", "stale", attempt_count=old.attempt_count, now=104)
+        assert posts.metrics(now=104)["leased"] == 1
+        assert posts.metrics(now=104)["acknowledged_total"] == 0
+        assert posts.metrics(now=104)["retried_total"] == 0
+        assert posts.acknowledge(
+            job.job_id, replacement_worker, outcome="positive",
+            attempt_count=replacement.attempt_count, now=104,
+        )
 
 
 def test_post_queue_migrates_existing_stream_health_for_source_lag(tmp_path: Path) -> None:
@@ -234,6 +262,7 @@ def test_post_database_rectification_migrates_backlog_and_replaces_generation(
             delivery.job.job_id,
             "completed-worker",
             outcome="positive",
+            attempt_count=delivery.attempt_count,
             now=31.0,
         )
     abandoned = legacy.claim("stopped-worker", limit=1, now=32.0)
@@ -741,9 +770,11 @@ def test_queue_metrics_report_busy_workers_and_completion_traversal(
         sequence=1,
         now=100.0,
     )
-    assert len(posts.claim("detector-a", now=105.0)) == 1
+    delivery = posts.claim("detector-a", now=105.0)[0]
     assert posts.metrics(window_seconds=60, now=105.0)["busy_workers"] == 1
-    assert posts.acknowledge(post.job_id, "detector-a", outcome="positive", now=108.0)
+    assert posts.acknowledge(
+        post.job_id, "detector-a", outcome="positive", attempt_count=delivery.attempt_count, now=108.0,
+    )
     post_metrics = posts.metrics(window_seconds=60, now=108.0)
 
     labels = LabelQueue(tmp_path / "worker-labels.sqlite3")

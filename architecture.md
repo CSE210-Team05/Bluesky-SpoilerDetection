@@ -110,6 +110,12 @@ an operator.
 
 ### Bluesky Interface
 
+Post completion and retry require the `ClaimedPost.attempt_count` captured at
+claim time and an unexpired lease. Matching worker IDs alone cannot authorize
+completion: a reclaimed lease may belong to a newer attempt under the same ID.
+The handoff adapter carries the captured count through asynchronous persistence.
+Logical job IDs and the existing database schema remain unchanged.
+
 `Bluesky_interface/post_fetcher_interface.py` is the boundary between fetched
 Bluesky data and the rest of the application. It is responsible for placing
 accepted post-create events onto the durable post queue without exposing the
