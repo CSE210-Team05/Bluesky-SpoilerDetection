@@ -149,6 +149,12 @@ python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
 The combined statement/branch coverage gate is 80%. Add behavioral assertions,
 not exclusions or superficial execution, when coverage drops.
 
+Bounded coordinator verification uses `tests/process_harness.py` on POSIX. It
+owns the coordinator and descendants in a process group, uses temporary queues
+and file-backed logs, and verifies cleanup after failures. These subprocess
+checks skip on Windows; run them on POSIX for evidence. A native Windows
+subprocess harness must own its descendants with a Job Object.
+
 Useful runtime commands:
 
 ```shell
