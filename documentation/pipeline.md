@@ -11,6 +11,21 @@ Updates, deletes, and events for other collections do not become detector
 jobs. Image contents are outside this processing path: a post with an image
 is classified using its record text only.
 
+## Classification rule
+
+The keyword detector matches configured tags literally and case-insensitively
+against the post's record text. Whole-word matching requires that a tag is not
+immediately preceded or followed by a word character: a Unicode letter or
+number, or an underscore. Punctuation within a configured tag is literal.
+
+A match for any configured tag produces a positive decision and enters the
+durable label handoff described below. With no matching tag, the decision is
+negative: the source post job is acknowledged without creating a label job.
+
+Keyword matching is the MVP's classification rule. A positive decision records
+a keyword match; it does not establish whether the text reveals a story
+outcome.
+
 ## Component ownership
 
 | Component | Responsibility | Durable state |
