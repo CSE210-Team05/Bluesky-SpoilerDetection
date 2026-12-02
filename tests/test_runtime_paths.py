@@ -265,13 +265,19 @@ def test_component_specs_cover_disabled_and_legacy_endpoint_branches(tmp_path: P
     config["detectors"]["workers"] = 1
     config["publishers"]["workers"] = 1
     config["publishers"]["dry_run"] = False
+    config["publishers"]["live"] = {
+        "pds_url": "https://pds.example.test",
+        "labeler_did": "did:plc:ozonelabeler",
+    }
     config["reader"] = {"enabled": True, "endpoint": "wss://legacy.test"}
     specs = coordinator.build_component_specs(config, python_executable="python-test")
 
     assert not any(spec.name == "metrics" for spec in specs)
-    assert "--dry-run" not in next(
+    publisher_command = next(
         spec.command for spec in specs if spec.name.startswith("publisher")
     )
+    assert "--dry-run" not in publisher_command
+    assert "--live" in publisher_command
     reader = next(spec for spec in specs if spec.is_reader)
     assert "wss://legacy.test" in reader.command
 

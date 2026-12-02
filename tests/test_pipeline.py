@@ -977,7 +977,10 @@ def test_dashboard_polls_same_origin_live_metrics() -> None:
     assert "raw.githubusercontent.com" not in app
     assert "endpointRegistry" not in app
     assert "window.setInterval(refresh, 1_000)" in app
-    assert 'src="app.js?v=11"' in index
+    assert 'src="app.js?v=12"' in index
+    assert 'href="styles.css?v=3"' in index
+    assert 'id="publisher-halt"' in index
+    assert "renderSupervision(data.supervision)" in app
     assert '<span class="environment">Local</span>' in index
     assert "Worker pools" in index
     assert 'id="detector-workers"' in index

@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Live performance dashboard for the Bluesky spoiler detection pipeline">
     <title>Pipeline Performance</title>
-    <link rel="stylesheet" href="styles.css?v=2">
-    <script src="app.js?v=11" defer></script>
+    <link rel="stylesheet" href="styles.css?v=3">
+    <script src="app.js?v=12" defer></script>
   </head>
   <body>
     <header class="app-bar">
@@ -41,6 +41,12 @@
           <span class="live-pulse" aria-hidden="true"></span>
           <span id="window">Live window</span>
         </div>
+      </section>
+
+      <section class="halt-banner" id="publisher-halt" role="alert" hidden>
+        <strong>Label publishing is stopped.</strong>
+        <span id="publisher-halt-reason"></span>
+        <span>Detection continues and labels stay queued. Fix the labeler configuration, then restart the coordinator.</span>
       </section>
 
       <section class="overview-panel" aria-labelledby="health-title">
