@@ -49,7 +49,7 @@ operators configure it, and the limitations of the keyword MVP.
    configuration, and start it again; keep the file unchanged during
    verification and record the normalized detector configuration as evidence.
    Hot reload and scheduling are separate work.
-5. Use synthetic positive and negative examples. Document known contextual
+5. **DONE** — Use synthetic positive and negative examples. Document known contextual
    limitations, including spoiler-free reviews and automotive uses of
    "spoiler", without adding #22's semantic changes to this issue.
 
