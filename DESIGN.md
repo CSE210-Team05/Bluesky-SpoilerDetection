@@ -168,7 +168,7 @@ order that prevents positive-label loss.
 3. **DONE** — Extend `test_detector_handoff_is_idempotent` to assert the positive post's
    URI, CID, label value, detector version, and original reader timestamp.
    Use `LabelQueue.claim` and queue metrics instead of cross-component SQL.
-4. Reuse the event synchronization in
+4. **DONE** — Reuse the event synchronization in
    `test_label_write_does_not_block_classification_worker`: while label enqueue
    is blocked, the source remains leased and unacknowledged; after enqueue and
    `flush`, the label is claimable and the source is completed.
