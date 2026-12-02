@@ -404,10 +404,15 @@ def test_detector_handoff_is_idempotent(tmp_path: Path) -> None:
     assert result == {"claimed": 2, "positive": 1, "negative": 1, "failed": 0}
     assert persisted == {"positive": 1, "negative": 1, "failed": 0}
     assert posts.metrics()["available"] == 0
+    assert posts.metrics()["acknowledged_total"] == 2
+    assert labels.metrics()["enqueued_total"] == 1
 
     claimed = labels.claim("publisher-a", limit=10)
     assert len(claimed) == 1
+    assert claimed[0].job.post_uri == positive.post_uri
     assert claimed[0].job.post_cid == positive.post_cid
+    assert claimed[0].job.label_value == detector.label_value
+    assert claimed[0].job.detector_version == detector.version
     assert claimed[0].job.pipeline_started_at == positive.received_at
     assert {delivery.job.label_value for delivery in claimed} == {"spoiler"}
 
@@ -418,6 +423,8 @@ def test_detector_handoff_is_idempotent(tmp_path: Path) -> None:
         detector_version="different-version",
     )
     assert not labels.enqueue(duplicate)
+    assert claimed[0].job.job_id == duplicate.job_id
+    assert labels.metrics()["enqueued_total"] == 1
 
 
 @pytest.mark.parametrize(
