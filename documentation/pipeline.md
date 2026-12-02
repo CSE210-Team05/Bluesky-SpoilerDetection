@@ -29,6 +29,14 @@ For a positive detection the handoff order is:
 Reversing steps 1 and 3 could lose a label. Repeating them is safe because the
 label queue has a uniqueness constraint over the label identity.
 
+For publication, the publisher acknowledges a label job only after the
+labeling client succeeds. The live Ozone client sends the label job ID as
+`externalId`; if a response is lost and the job is redelivered, Ozone reports
+`DuplicateExternalId`, which is acknowledged as already published. Failures
+that belong to the service or the publisher, such as rate limits and
+credential errors, release jobs without consuming their retry budget. See
+[Operations](operations.md#live-label-publishing) for the full failure table.
+
 ## Sharding
 
 `databases.post_shards` and `databases.label_shards` define the authoritative

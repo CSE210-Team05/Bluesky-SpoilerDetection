@@ -255,6 +255,23 @@ The publisher acknowledges a job only after the publish operation succeeds. It
 must be idempotent because a crash or timeout can cause a successfully
 published job to be delivered again.
 
+Publication goes through a `LabelClient`. The development client prints and
+acknowledges. The live client sends Ozone's `tools.ozone.moderation.emitEvent`
+through the labeler account's PDS with the label job ID as `externalId`, so a
+redelivered job is answered with `DuplicateExternalId` and acknowledged
+without a second moderation event. Clients raise classified failures:
+transient errors are retried with backoff and dead-lettered after a bounded
+number of attempts, permanent rejections are dead-lettered immediately, and
+rate limits defer work without spending attempts.
+
+Authentication, permission, endpoint, and login-rate failures belong to the
+publisher rather than to any job. The publisher releases its work and exits
+with a dedicated status; the coordinator stops the publisher pool without
+restarting it, while the reader and detectors keep running and the label
+queue buffers. Live mode keeps the publisher pool and claimed batch small so
+logins stay within the account's limits and every claimed job can finish
+inside its lease.
+
 ### Metrics and Dashboard
 
 The reader, detector workers, queues, and publisher workers emit metrics to a
@@ -381,9 +398,10 @@ claim duration remains separate as a database-contention diagnostic.
 - Define the complete post-job and label-job schemas. The label job must include
   the post AT URI, CID, and label value.
 - Define cursor storage and active-reader failover or leader election.
-- Define retry limits and dead-letter handling for detection and publication.
-- Choose the persistent idempotency key for publication, likely the combination
-  of post URI, CID, and label value.
-- Define how completed or failed label publications are recorded.
+- Define retry limits and dead-letter handling for detection. Publication
+  uses bounded backoff and dead-letters permanent rejections (see
+  `documentation/operations.md`).
+- Define an operator path to inspect and requeue dead label jobs.
+- Define the operator correction (negation) command for incorrect labels.
 - Establish measured SQLite queue-depth, lock-wait, and write-latency thresholds
   that would trigger migration to an external queue broker.
