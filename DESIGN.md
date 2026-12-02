@@ -65,7 +65,7 @@ actually runs.
 
 ### Implementation Plan
 
-1. Replace the always-positive/throughput-mode statement under README's
+1. **DONE** — Replace the always-positive/throughput-mode statement under README's
    **Current boundaries** with the keyword behavior implemented by
    `KeywordSpoilerDetector.detect` and `isSpoiler`.
 2. Replace the corresponding throughput-mode paragraph in architecture's
