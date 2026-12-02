@@ -61,6 +61,10 @@ behavior to the owning interface and exercise it through that public API.
   source post is acknowledged. Reversing that order can lose labels.
 - A publication is acknowledged only after the publishing client succeeds.
 - Retries and expired leases must not create a second logical job.
+- `PostQueue.acknowledge` and `PostQueue.retry` require the `attempt_count`
+  captured in `ClaimedPost`. They reject expired or replaced claims, including
+  reclaim under the same worker ID. The handoff adapter forwards that captured
+  count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
 - The post URI, CID, and label value form the label publication identity.
 - SQLite databases must be on local disk, not a network filesystem.

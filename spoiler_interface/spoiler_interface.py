@@ -1119,6 +1119,7 @@ class SpoilerWorkerInterface:
             completion.delivery.job.job_id,
             self.worker_id,
             error,
+            attempt_count=completion.delivery.attempt_count,
             delay_seconds=self.retry_delay_seconds,
             max_attempts=self.max_attempts,
         )
@@ -1144,6 +1145,7 @@ class SpoilerWorkerInterface:
             completion.delivery.job.job_id,
             self.worker_id,
             outcome=outcome,
+            attempt_count=completion.delivery.attempt_count,
         )
         if not acknowledged:
             raise RuntimeError("post lease was lost before acknowledgement")

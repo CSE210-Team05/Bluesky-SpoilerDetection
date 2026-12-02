@@ -472,6 +472,7 @@ class PostQueue:
         worker_id: str,
         *,
         outcome: str,
+        attempt_count: int,
         now: float | None = None,
     ) -> bool:
         if outcome not in {"positive", "negative"}:
@@ -484,8 +485,9 @@ class PostQueue:
                     """
                     SELECT received_at FROM post_jobs
                     WHERE job_id = ? AND status = 'leased' AND leased_by = ?
+                      AND attempt_count = ? AND lease_until > ?
                     """,
-                    (job_id, worker_id),
+                    (job_id, worker_id, attempt_count, timestamp),
                 ).fetchone()
                 acknowledged = row is not None
                 if acknowledged:
@@ -524,6 +526,7 @@ class PostQueue:
         worker_id: str,
         error: str,
         *,
+        attempt_count: int,
         delay_seconds: float = 5.0,
         max_attempts: int = 5,
         now: float | None = None,
@@ -536,8 +539,9 @@ class PostQueue:
                     """
                     SELECT attempt_count FROM post_jobs
                     WHERE job_id = ? AND status = 'leased' AND leased_by = ?
+                      AND attempt_count = ? AND lease_until > ?
                     """,
-                    (job_id, worker_id),
+                    (job_id, worker_id, attempt_count, timestamp),
                 ).fetchone()
                 if row is None:
                     connection.rollback()
