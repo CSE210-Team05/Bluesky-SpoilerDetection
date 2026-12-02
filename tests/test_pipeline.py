@@ -510,6 +510,9 @@ def test_label_write_does_not_block_classification_worker(
         try:
             assert write_started.wait(timeout=1)
             assert posts.metrics()["leased"] == 1
+            assert posts.metrics()["acknowledged_total"] == 0
+            assert labels.metrics()["enqueued_total"] == 0
+            assert labels.claim("before-commit-observer") == []
         finally:
             allow_write.set()
         assert worker_interface.flush() == {
@@ -520,6 +523,11 @@ def test_label_write_does_not_block_classification_worker(
 
     assert posts.metrics()["available"] == 0
     assert labels.metrics()["available"] == 1
+    assert posts.metrics()["acknowledged_total"] == 1
+    claimed = labels.claim("after-commit-observer")
+    assert len(claimed) == 1
+    assert claimed[0].job.post_uri == job.post_uri
+    assert claimed[0].job.post_cid == job.post_cid
 
 
 class RecordingClient:
