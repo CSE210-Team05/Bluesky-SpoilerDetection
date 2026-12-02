@@ -285,6 +285,43 @@ def test_post_fetcher_main_supports_replay_and_live_modes(
     assert json.loads(capsys.readouterr().out)["received"] == 0
 
 
+def test_replay_and_websocket_produce_identical_classifications_and_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("time.time", lambda: 1000.0)
+    events = _mixed_runtime_events()
+    replay_posts, replay_labels, replay_tags = _runtime_queues(tmp_path / "replay")
+    assert post_fetcher.PostReader(replay_posts, "runtime-mixed").run(
+        post_fetcher.json_line_events(json.dumps(event) for event in events)
+    ) == 3
+    replay_result = _classify_runtime_posts(replay_posts, replay_labels, replay_tags)
+
+    live_posts, live_labels, live_tags = _runtime_queues(tmp_path / "websocket")
+    socket = _ControlledSocket([json.dumps(event).encode() for event in events])
+    monkeypatch.setattr(
+        "websockets.asyncio.client.connect",
+        lambda _url, **_kwargs: _ControlledConnection(socket),
+    )
+    assert asyncio.run(post_fetcher.run_live_reader(
+        post_fetcher.PostReader(live_posts, "runtime-mixed"),
+        ["wss://controlled.test/subscribe"], max_events=len(events),
+    )) == {"received": 7, "accepted": 3, "invalid": 0}
+    live_result = _classify_runtime_posts(live_posts, live_labels, live_tags)
+
+    for result in (replay_result, live_result):
+        _assert_mixed_runtime_result(result)
+    for field in ("decisions", "counts", "persisted"):
+        assert replay_result[field] == live_result[field]
+    assert replay_result["posts"]["acknowledged_total"] == live_result["posts"]["acknowledged_total"] == 3
+    assert {
+        (job.job_id, job.post_uri, job.post_cid, job.label_value)
+        for job in replay_result["label_jobs"]
+    } == {
+        (job.job_id, job.post_uri, job.post_cid, job.label_value)
+        for job in live_result["label_jobs"]
+    }
+
+
 def _pipeline_config(tmp_path: Path) -> dict:
     return {
         "databases": {
