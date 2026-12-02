@@ -18,9 +18,9 @@ and architecture still describe an always-positive detector.
 This design describes the remaining verification and documentation work.
 Issue #18 ends at durable classification and label enqueue. Live publication
 belongs to #5/#19; contextual false positives and label correction belong to
-#22; scheduled rules belong to #31. No new classifier, queue schema, or
-benchmark workload is proposed here. Fix runtime defects only when the
-behavioral checks below expose them.
+#22; scheduled rules belong to #31. No new classifier or benchmark workload
+is proposed here. Recovery work includes guarding stale claim attempts;
+any required schema change must include compatible migrations.
 
 ## 1. Define and document the supported behavior
 
@@ -42,10 +42,13 @@ operators configure it, and the limitations of the keyword MVP.
    `tags`, `label_value`, and `version` fields in `config/spoiler_tags.json`.
    Explain `detectors.tag_config` in a custom pipeline configuration and
    `python coordinator.py --config <pipeline-config.json>`. If metrics are
-   enabled, point `metrics.tag_config` at the same file so the dashboard
-   describes the rules the workers actually loaded.
-4. State that workers load rules at startup: applying configuration changes
-   requires a coordinated restart. Hot reload and scheduling are separate work.
+   enabled, point `metrics.tag_config` at the same file. Describe dashboard
+   values as configuration-file values: its normalization, defaults, and
+   refresh timing differ from the detector's loaded rules.
+4. State that workers load rules at startup. Stop the coordinator, edit the
+   configuration, and start it again; keep the file unchanged during
+   verification and record the normalized detector configuration as evidence.
+   Hot reload and scheduling are separate work.
 5. Use synthetic positive and negative examples. Document known contextual
    limitations, including spoiler-free reviews and automotive uses of
    "spoiler", without adding #22's semantic changes to this issue.
@@ -94,7 +97,10 @@ pipeline configuration with absolute database and tag-file paths, small shard
 counts, and at least one detector/publisher per configured shard. Keep
 publishers in dry-run mode. Disable metrics or use an unused loopback port;
 disable browser auto-opening. Bound each run with a wall-clock timeout and
-stop all child processes in fixture cleanup, including on assertion failure.
+own its process tree using a Windows Job Object or POSIX process group.
+Request graceful shutdown, then terminate and wait for any remaining owned
+processes within a cleanup deadline. Verify all descendants stopped, including
+on assertion failure; terminating only the coordinator can bypass its cleanup.
 
 1. Extend `tests/test_runtime_paths.py` with a mixed replay fixture containing
    positive, negative, and ignored events. Use temporary tag configuration and
@@ -108,8 +114,9 @@ stop all child processes in fixture cleanup, including on assertion failure.
 4. Test custom configuration with a keyword absent from the default file so
    the checks detect an incorrectly wired `detectors.tag_config` path.
 5. Run a bounded coordinator replay with temporary configuration and dry-run
-   publishers. Assert every unique accepted post is acknowledged, both queues
-   have zero dead jobs, and the unique dry-run outputs match the expected
+   publishers. Require natural exit code `0` after reader EOF and no unexpected
+   component failures. Assert every unique accepted post is acknowledged,
+   both queues have zero dead jobs, and unique dry-run outputs match expected
    positive URI/CID/label identities. Check drained queues as an additional
    condition: depth excludes dead jobs and cannot prove completion by itself.
    Inspect durable handoff in interface tests before publishers consume jobs.
@@ -118,8 +125,10 @@ stop all child processes in fixture cleanup, including on assertion failure.
    The limit counts Jetstream messages, not accepted posts, and does not bound
    reconnect time or queue draining; retain the harness's wall-clock timeout.
    Read final lifetime counters through the owning queue interfaces after
-   shutdown. Require at least one accepted post, acknowledgements equal to
-   accepted posts, and zero dead jobs in both queues. Record configuration and
+   shutdown. Require natural exit code `0` after the reader reaches its message
+   limit, with no unexpected component failures. Require at least one accepted
+   post, acknowledgements equal to accepted posts, and zero dead jobs in both
+   queues. Record configuration and
    results. The sample need not contain a matching keyword; controlled
    fixtures establish positive behavior. Report missing live access, timeout,
    or a sample with no accepted posts as unverified.
@@ -164,9 +173,10 @@ order that prevents positive-label loss.
    `flush`, the label is claimable and the source is completed.
 5. Verify negatives are acknowledged with no label job. Keep classifier
    throughput, positive output, and source completion assertions separate.
-6. Repeat a mixed handoff case through `ShardedPostQueue` and
-   `ShardedLabelQueue`, choosing identities that exercise multiple shards.
-   Assert aggregate completion and exact positive identities across shards.
+6. Ingest a mixed case through `ShardedPostQueue`, then create one
+   `SpoilerWorkerInterface` per individual `PostQueue` in its `.shards`, sharing
+   a `ShardedLabelQueue` for output. Choose identities that exercise multiple
+   shards; assert aggregate completion and exact positive label identities.
 
 Completion evidence: the tests assert observable decisions, durable output,
 identity preservation, and commit-before-acknowledgement ordering.
@@ -188,8 +198,19 @@ databases, public queue APIs, controlled clocks, and synchronization events:
 | Classifier raises for one item in a mixed batch | Successful items complete; the failed item creates no label and follows retry/dead-job rules. |
 | Label enqueue fails before commit | The source remains recoverable; a successful retry creates one durable label. |
 | Source acknowledgement fails after label commit | Redelivery preserves the already-durable label and produces no duplicate logical label. |
-| Worker loses its lease before completion | A replacement worker can reclaim the source; the old worker cannot acknowledge the replacement's lease. |
+| Lease expires and is reclaimed under the same or a different worker ID | The old claim attempt cannot acknowledge or retry the replacement's lease. |
 | Duplicate input or repeated positive delivery | Deterministic identities prevent a second logical label, including across worker recreation. |
+| Worker is forcibly terminated before label commit or after commit but before source acknowledgement | After restart and reclaim, each positive source has one logical label and completes without lost work. |
+
+Current acknowledgement/retry checks omit claim-attempt identity, so same-ID
+reclaim can accept a stale operation. Reproduce this failure and guard both
+operations against the specific claim attempt in the owning post queue and
+handoff adapter. Reuse the captured attempt count where possible, keep logical
+job IDs unchanged, and migrate existing databases if a schema change is needed.
+
+For abrupt-crash checks, use process barriers to establish each handoff window,
+terminate the worker without `close`/`flush`, and verify its death before
+restart/reclaim. Graceful interface recreation proves orderly shutdown only.
 
 Separate checkpoint replay from detector redelivery: replaying input may be
 discarded at the durable cursor before classification. To verify label
