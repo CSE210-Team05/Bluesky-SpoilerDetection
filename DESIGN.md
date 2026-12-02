@@ -68,7 +68,7 @@ actually runs.
 1. **DONE** — Replace the always-positive/throughput-mode statement under README's
    **Current boundaries** with the keyword behavior implemented by
    `KeywordSpoilerDetector.detect` and `isSpoiler`.
-2. Replace the corresponding throughput-mode paragraph in architecture's
+2. **DONE** — Replace the corresponding throughput-mode paragraph in architecture's
    **Spoiler Interface** section. Preserve the separation between pure
    classification and queue ownership. Correct its function signature to
    `isSpoiler(item, detector) -> (id, bool)`.
