@@ -114,7 +114,7 @@ on assertion failure; terminating only the coordinator can bypass its cleanup.
    Ignored events must not become detector jobs.
 4. **DONE** — Test custom configuration with a keyword absent from the default file so
    the checks detect an incorrectly wired `detectors.tag_config` path.
-5. Run a bounded coordinator replay with temporary configuration and dry-run
+5. **DONE** — Run a bounded coordinator replay with temporary configuration and dry-run
    publishers. Require natural exit code `0` after reader EOF and no unexpected
    component failures. Assert every unique accepted post is acknowledged,
    both queues have zero dead jobs, and unique dry-run outputs match expected
