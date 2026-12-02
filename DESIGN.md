@@ -38,7 +38,7 @@ operators configure it, and the limitations of the keyword MVP.
 2. **DONE** — Document literal, case-insensitive whole-word matching and positive/negative
    decisions. Explain that matching a keyword is the MVP's classification rule,
    rather than proof that the text reveals a story outcome.
-3. Add configuration instructions to `documentation/operations.md` for the
+3. **DONE** — Add configuration instructions to `documentation/operations.md` for the
    `tags`, `label_value`, and `version` fields in `config/spoiler_tags.json`.
    Explain `detectors.tag_config` in a custom pipeline configuration and
    `python coordinator.py --config <pipeline-config.json>`. If metrics are
