@@ -33,6 +33,7 @@ from spoiler_interface.spoiler_interface import (
 )
 from Bluesky_interface.post_fetcher_interface import ShardedPostQueue
 from process_harness import group_is_running, owned_process
+from jetstream_smoke import verify_counts
 
 
 def _event(sequence: int = 1) -> dict:
@@ -456,6 +457,24 @@ def test_owned_process_cleans_descendants_on_assertion_failure(tmp_path: Path) -
             raise AssertionError("forced assertion")
     assert process.poll() is not None
     assert not group_is_running(process.pid)
+
+
+@pytest.mark.parametrize("failure", [None, "no-intake", "unacknowledged", "dead", "unpublished", "backlog"])
+def test_live_smoke_requires_intake_completion_and_no_dead_jobs(failure: str | None) -> None:
+    reader = {"received": 100, "accepted": 3}
+    posts = {"ingested_total": 3, "acknowledged_total": 3, "dead": 0, "available": 0, "leased": 0}
+    labels = {"enqueued_total": 2, "published_total": 2, "dead": 0, "available": 0, "leased": 0}
+    if failure == "no-intake":
+        reader["accepted"] = posts["ingested_total"] = posts["acknowledged_total"] = 0
+    elif failure == "unacknowledged":
+        posts["acknowledged_total"] = 2
+    elif failure == "dead":
+        labels["dead"] = 1
+    elif failure == "unpublished":
+        labels["published_total"] = 1
+    elif failure == "backlog":
+        posts["leased"] = 1
+    assert verify_counts(reader, posts, labels) is (failure is None)
 
 
 @pytest.mark.parametrize(

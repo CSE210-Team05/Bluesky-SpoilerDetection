@@ -15,6 +15,7 @@ nav:
   - MVP spoiler label: spoiler-label.md
   - Operations: operations.md
   - Quality gates: quality-gates.md
+  - Automatic detection evidence: automatic-detection-evidence.md
 
 markdown_extensions:
   - admonition

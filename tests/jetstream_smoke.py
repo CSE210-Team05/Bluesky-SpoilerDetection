@@ -6,6 +6,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -72,7 +73,11 @@ def run_smoke(*, commit: str, timeout: float) -> dict:
                 return evidence
         evidence["elapsed_seconds"] = round(time.monotonic() - started, 3)
         log = output.read_text(encoding="utf-8")
-        if evidence["exit_code"] != 0 or "Traceback" in log or "exited with status 0" not in log:
+        if (
+            evidence["exit_code"] != 0 or "Traceback" in log
+            or "reader exited with status 0" not in log
+            or re.search(r"exited with status (?!0\b)", log)
+        ):
             evidence["reason"] = "unexpected component failure or missing natural reader exit"
             return evidence
         reader = next((
