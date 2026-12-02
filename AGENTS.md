@@ -64,6 +64,11 @@ behavior to the owning interface and exercise it through that public API.
 - Stream cursor advancement and accepted post insertion are one transaction.
 - The post URI, CID, and label value form the label publication identity.
 - SQLite databases must be on local disk, not a network filesystem.
+- Queue instances are process-local and retain idle WAL anchors to avoid
+  checkpointing on every operation. Operation connections use `FULL`
+  synchronization. Close queues and sharded facades before rectifying their
+  paths; read-only `migrate=False` adapters do not open anchors. Construct fresh
+  queue instances in child processes instead of passing live connections.
 - Configured shard counts are authoritative. Startup rectification must preserve
   active/dead jobs, counters, metric buckets, stream state, cursors, and
   published-label idempotency history before switching manifests.

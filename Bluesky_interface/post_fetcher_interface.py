@@ -6,7 +6,7 @@ each create an adapter instance, but they should not issue SQL directly.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -16,6 +16,7 @@ import sqlite3
 import time
 from typing import Iterator, Sequence
 from uuid import uuid4
+import weakref
 
 
 POST_COLLECTION = "app.bsky.feed.post"
@@ -91,8 +92,24 @@ class PostQueue:
         self.database = Path(database)
         self.database.parent.mkdir(parents=True, exist_ok=True)
         self.busy_timeout = busy_timeout
+        self._wal_anchor_finalizer: weakref.finalize | None = None
         if migrate:
             self._migrate()
+            anchor = sqlite3.connect(
+                self.database, timeout=self.busy_timeout,
+                isolation_level=None, check_same_thread=False,
+            )
+            try:
+                anchor.execute("SELECT singleton FROM post_queue_totals").fetchall()
+            except BaseException:
+                anchor.close()
+                raise
+            self._wal_anchor_finalizer = weakref.finalize(self, anchor.close)
+
+    def close(self) -> None:
+        """Release the idle WAL anchor when this process no longer uses the queue."""
+        if self._wal_anchor_finalizer is not None:
+            self._wal_anchor_finalizer()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -105,6 +122,7 @@ class PostQueue:
         connection.execute(f"PRAGMA busy_timeout = {int(self.busy_timeout * 1000)}")
         connection.execute("PRAGMA foreign_keys = ON")
         try:
+            connection.execute("PRAGMA synchronous = FULL")
             yield connection
         finally:
             connection.close()
@@ -112,7 +130,6 @@ class PostQueue:
     def _migrate(self) -> None:
         with self._connect() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = NORMAL")
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS post_jobs (
@@ -773,7 +790,7 @@ def rectify_post_shards(database: str | Path, shard_count: int) -> list[Path]:
         and not base.exists()
     ):
         for path in active_paths:
-            PostQueue(path)
+            PostQueue(path).close()
         active_parent = active_paths[0].parent
         for candidate in root.iterdir():
             if candidate.is_dir() and candidate != active_parent:
@@ -790,7 +807,7 @@ def rectify_post_shards(database: str | Path, shard_count: int) -> list[Path]:
     ]
 
     for path in building_paths:
-        PostQueue(path)
+        PostQueue(path).close()
 
     target_connections: list[sqlite3.Connection] = []
     totals = {"ingested": 0, "acknowledged": 0, "retried": 0, "dead_lettered": 0}
@@ -820,7 +837,7 @@ def rectify_post_shards(database: str | Path, shard_count: int) -> list[Path]:
             target_connections.append(connection)
 
         for source_path in sources:
-            with sqlite3.connect(source_path) as source:
+            with closing(sqlite3.connect(source_path)) as source, source:
                 source.row_factory = sqlite3.Row
                 # Refuse to copy a database that an older coordinator is still
                 # writing. The old generation remains untouched on lock failure.
@@ -1023,6 +1040,11 @@ class ShardedPostQueue:
         if not databases:
             raise ValueError("at least one post database shard is required")
         self.shards = [PostQueue(path, migrate=migrate) for path in databases]
+
+    def close(self) -> None:
+        """Release every shard's process-local WAL anchor."""
+        for shard in self.shards:
+            shard.close()
 
     def _shard_for_job(self, job: PostJob) -> PostQueue:
         return self.shards[int(job.job_id[:16], 16) % len(self.shards)]

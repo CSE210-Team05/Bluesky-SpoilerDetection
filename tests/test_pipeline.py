@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 from io import BytesIO
 import json
 from pathlib import Path
@@ -145,6 +146,44 @@ def test_metrics_adapters_can_open_without_schema_writes(tmp_path: Path) -> None
     assert not label_database.exists()
 
 
+@pytest.mark.parametrize("queue_kind", ["post", "label"])
+@pytest.mark.parametrize("sharded", [False, True])
+def test_queue_close_releases_wal_and_preserves_durable_jobs(
+    tmp_path: Path, queue_kind: str, sharded: bool,
+) -> None:
+    paths = [tmp_path / f"queue-{index}.sqlite3" for index in range(2 if sharded else 1)]
+    if queue_kind == "post":
+        factory = ShardedPostQueue if sharded else PostQueue
+        metric = "ingested_total"
+    else:
+        factory = ShardedLabelQueue if sharded else LabelQueue
+        metric = "enqueued_total"
+    argument = paths if sharded else paths[0]
+    queue = factory(argument)
+    try:
+        if queue_kind == "post":
+            assert queue.enqueue_and_checkpoint([post_job()], stream_id="test-stream", sequence=1) == 1
+        else:
+            assert queue.enqueue(LabelJob.create(
+                post_uri="at://did:plc:test/app.bsky.feed.post/1", post_cid="cid-1",
+                label_value="spoiler", detector_version="close-test-v1",
+            ))
+        members = queue.shards if sharded else [queue]
+        populated = [member for member in members if member.metrics()[metric] == 1]
+        assert len(populated) == 1
+        wal_path = Path(f"{populated[0].database}-wal")
+        assert wal_path.is_file()
+    finally:
+        queue.close()
+    queue.close()
+    assert not wal_path.exists()
+    reopened = factory(argument, migrate=False)
+    try:
+        assert reopened.metrics()[metric] == 1
+    finally:
+        reopened.close()
+
+
 def test_rectification_upgrades_active_shards_before_read_only_metrics(
     tmp_path: Path,
 ) -> None:
@@ -199,6 +238,7 @@ def test_post_database_rectification_migrates_backlog_and_replaces_generation(
         )
     abandoned = legacy.claim("stopped-worker", limit=1, now=32.0)
     assert len(abandoned) == 1
+    legacy.close()
 
     four_shards = rectify_post_shards(legacy_database, 4)
     sharded = ShardedPostQueue(four_shards, migrate=False)
@@ -268,6 +308,7 @@ def test_label_database_rectification_preserves_backlog_and_publication_history(
             now=31.0,
         )
     assert len(legacy.claim("stopped-publisher", limit=1, now=32.0)) == 1
+    legacy.close()
 
     four_shards = rectify_label_shards(legacy_database, 4)
     sharded = ShardedLabelQueue(four_shards, migrate=False)
@@ -284,7 +325,7 @@ def test_label_database_rectification_preserves_backlog_and_publication_history(
     published_ids: set[str] = set()
     remaining_ids: set[str] = set()
     for index, shard in enumerate(sharded.shards):
-        with sqlite3.connect(shard.database) as connection:
+        with closing(sqlite3.connect(shard.database)) as connection:
             published_ids.update(
                 str(row[0]) for row in connection.execute("SELECT job_id FROM published_labels")
             )

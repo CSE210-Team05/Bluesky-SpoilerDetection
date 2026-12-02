@@ -26,6 +26,7 @@ from spoiler_interface.spoiler_interface import (
     LabelQueue,
     PostIdentifier,
     SpoilerItem,
+    SpoilerWorkerInterface,
 )
 
 
@@ -42,6 +43,88 @@ def _event(sequence: int = 1) -> dict:
             "record": {"text": "runtime spoiler test"},
         },
     }
+
+
+def _mixed_runtime_events() -> list[dict]:
+    events = [_event(sequence) for sequence in range(1, 7)]
+    events[0]["commit"]["record"]["text"] = "ORBITFALL! A synthetic ending."
+    events[1]["commit"]["record"]["text"] = "An ordinary observation"
+    events[2]["commit"]["record"]["text"] = "(orbitfall) is announced."
+    events[3]["commit"]["operation"] = "update"
+    events[4]["commit"]["operation"] = "delete"
+    events[5]["commit"]["collection"] = "app.bsky.feed.like"
+    for event in events[3:]:
+        event["commit"]["record"]["text"] = "ORBITFALL! Ignored input."
+    events.append({"seq": 7, "kind": "identity", "did": "did:plc:runtime-test"})
+    return events
+
+
+def _runtime_queues(directory: Path) -> tuple[PostQueue, LabelQueue, Path]:
+    directory.mkdir(parents=True, exist_ok=True)
+    tag_config = directory / "tags.json"
+    tag_config.write_text(json.dumps({
+        "tags": ["orbitfall"], "label_value": "spoiler", "version": "runtime-fixture-v1",
+    }), encoding="utf-8")
+    return PostQueue(directory / "posts.sqlite3"), LabelQueue(directory / "labels.sqlite3"), tag_config
+
+
+def _classify_runtime_posts(posts: PostQueue, labels: LabelQueue, tag_config: Path) -> dict:
+    decisions: dict[tuple[str, str], bool] = {}
+
+    class RecordingWorker(SpoilerWorkerInterface):
+        def submit_result(self, identifier: PostIdentifier, is_spoiler: bool) -> None:
+            decisions[(identifier.post_uri, identifier.post_cid)] = is_spoiler
+            super().submit_result(identifier, is_spoiler)
+
+    detector = spoiler_detector.load_detector(tag_config)
+    with RecordingWorker(
+        posts, labels, "runtime-classifier",
+        label_value=detector.label_value, detector_version=detector.version,
+    ) as worker:
+        counts = spoiler_detector.process_once(worker, detector, batch_size=100)
+        persisted = worker.flush()
+    return {
+        "decisions": decisions, "counts": counts, "persisted": persisted,
+        "posts": posts.metrics(), "labels": labels.metrics(),
+        "label_jobs": [delivery.job for delivery in labels.claim("runtime-observer", limit=100)],
+    }
+
+
+def _assert_mixed_runtime_result(result: dict) -> None:
+    assert result["counts"] == {"claimed": 3, "positive": 2, "negative": 1, "failed": 0}
+    assert result["persisted"] == {"positive": 2, "negative": 1, "failed": 0}
+    assert result["decisions"] == {
+        ("at://did:plc:runtime-test/app.bsky.feed.post/1", "cid-1"): True,
+        ("at://did:plc:runtime-test/app.bsky.feed.post/2", "cid-2"): False,
+        ("at://did:plc:runtime-test/app.bsky.feed.post/3", "cid-3"): True,
+    }
+    assert result["posts"]["ingested_total"] == result["posts"]["acknowledged_total"] == 3
+    assert result["posts"]["available"] == result["posts"]["dead"] == 0
+    assert result["labels"]["enqueued_total"] == 2
+    assert result["labels"]["dead"] == 0
+    jobs = result["label_jobs"]
+    assert len(jobs) == 2
+    assert {(job.post_uri, job.post_cid, job.label_value) for job in jobs} == {
+        ("at://did:plc:runtime-test/app.bsky.feed.post/1", "cid-1", "spoiler"),
+        ("at://did:plc:runtime-test/app.bsky.feed.post/3", "cid-3", "spoiler"),
+    }
+    assert all(job.detector_version == "runtime-fixture-v1" for job in jobs)
+    assert all(job.pipeline_started_at == 1000.0 for job in jobs)
+
+
+def test_mixed_replay_automatically_classifies_configured_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("time.time", lambda: 1000.0)
+    posts, labels, tag_config = _runtime_queues(tmp_path)
+    replay = tmp_path / "events.jsonl"
+    replay.write_text("\n".join(json.dumps(event) for event in _mixed_runtime_events()), encoding="utf-8")
+    with replay.open(encoding="utf-8") as source:
+        assert post_fetcher.PostReader(posts, "runtime-mixed").run(
+            post_fetcher.json_line_events(source)
+        ) == 3
+    assert posts.get_cursor("runtime-mixed") == 7
+    _assert_mixed_runtime_result(_classify_runtime_posts(posts, labels, tag_config))
 
 
 @pytest.mark.parametrize(
