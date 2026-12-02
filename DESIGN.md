@@ -147,7 +147,7 @@ order that prevents positive-label loss.
 
 ### Implementation Plan
 
-1. Expand the keyword test in `tests/test_pipeline.py` into a parameterized
+1. **DONE** — Expand the keyword test in `tests/test_pipeline.py` into a parameterized
    matrix. With `spoiler` and `finale` configured, include:
 
    | Input | Expected decision |
