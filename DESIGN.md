@@ -172,7 +172,7 @@ order that prevents positive-label loss.
    `test_label_write_does_not_block_classification_worker`: while label enqueue
    is blocked, the source remains leased and unacknowledged; after enqueue and
    `flush`, the label is claimable and the source is completed.
-5. Verify negatives are acknowledged with no label job. Keep classifier
+5. **DONE** — Verify negatives are acknowledged with no label job. Keep classifier
    throughput, positive output, and source completion assertions separate.
 6. Ingest a mixed case through `ShardedPostQueue`, then create one
    `SpoilerWorkerInterface` per individual `PostQueue` in its `.shards`, sharing
