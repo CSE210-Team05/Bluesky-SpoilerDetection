@@ -165,7 +165,7 @@ order that prevents positive-label loss.
    expectations aligned with the current word-boundary rule.
 2. **DONE** — Extend `test_detector_function_returns_only_id_and_decision` to cover a
    negative result and verify the returned input identifier is unchanged.
-3. Extend `test_detector_handoff_is_idempotent` to assert the positive post's
+3. **DONE** — Extend `test_detector_handoff_is_idempotent` to assert the positive post's
    URI, CID, label value, detector version, and original reader timestamp.
    Use `LabelQueue.claim` and queue metrics instead of cross-component SQL.
 4. Reuse the event synchronization in
