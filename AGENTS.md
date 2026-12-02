@@ -155,6 +155,11 @@ and file-backed logs, and verifies cleanup after failures. These subprocess
 checks skip on Windows; run them on POSIX for evidence. A native Windows
 subprocess harness must own its descendants with a Job Object.
 
+On POSIX, `python tests/jetstream_smoke.py --commit <source-commit> --timeout 60`
+runs a temporary two-shard, dry-run public Jetstream check. It limits intake to
+100 messages, owns subprocess cleanup, and prints aggregate evidence only. A
+timeout, no accepted posts, or incomplete acknowledgement is unverified.
+
 Useful runtime commands:
 
 ```shell
