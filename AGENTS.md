@@ -79,6 +79,11 @@ The keyword detector performs case-insensitive whole-word matching against
 `config/spoiler_tags.json`. Do not add an unconditional result or another
 shortcut around classification for benchmarks or demos.
 
+Workers load rules at startup. Stop the coordinator before editing the tag
+configuration, then restart it. Keep that file unchanged during verification
+and record the normalized detector configuration with the results. Dashboard
+configuration-file values do not confirm a worker's loaded rules.
+
 Keep these metrics distinct:
 
 - **Ingestion rate**: posts accepted from Jetstream per second.
