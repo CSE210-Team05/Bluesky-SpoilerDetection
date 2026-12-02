@@ -202,6 +202,8 @@ gate` status aggregates every job for branch protection.
 - The label queue is deterministically sharded according to
   `databases.label_shards`; changing the count rectifies its backlog and
   published-label history before publishers start.
-- The detector is currently in throughput mode and returns positive immediately
-  for every post. The keyword implementation remains present but bypassed.
+- `KeywordSpoilerDetector.detect`, called by `isSpoiler`, performs literal,
+  case-insensitive whole-word matching against configured spoiler tags.
+  Matching posts produce positive decisions; unmatched posts produce negatives
+  and create no label job.
 - Live Bluesky label publication remains an explicit integration task.
