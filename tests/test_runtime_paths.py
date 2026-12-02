@@ -338,6 +338,41 @@ def _pipeline_config(tmp_path: Path) -> dict:
     }
 
 
+def test_coordinator_detector_command_uses_custom_rules(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    posts, labels, tags = _runtime_queues(tmp_path)
+    try:
+        default = spoiler_detector.load_detector(coordinator.PROJECT_ROOT / "config/spoiler_tags.json")
+        assert not default.detect("ORBITFALL!").is_spoiler
+        assert post_fetcher.PostReader(posts, "custom-rules").run(_mixed_runtime_events()) == 3
+        config = _pipeline_config(tmp_path)
+        config["detectors"].update(workers=1, tag_config=str(tags))
+        path = tmp_path / "pipeline.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        specs = coordinator.build_component_specs(
+            coordinator.load_config(path),
+            post_database_paths=[tmp_path / "posts.sqlite3"],
+            label_database_paths=[tmp_path / "labels.sqlite3"],
+        )
+        assert len(specs) == 1
+        command = specs[0].command
+        assert command[command.index("--config") + 1] == str(tags)
+        assert spoiler_detector.main([*command[3:], "--once"]) == 0
+        assert json.loads(capsys.readouterr().out) == {
+            "claimed": 3, "positive": 2, "negative": 1, "failed": 0,
+        }
+        assert posts.metrics()["acknowledged_total"] == 3
+        jobs = [delivery.job for delivery in labels.claim("custom-observer", limit=10)]
+        assert {(job.post_cid, job.label_value, job.detector_version) for job in jobs} == {
+            ("cid-1", "spoiler", "runtime-fixture-v1"),
+            ("cid-3", "spoiler", "runtime-fixture-v1"),
+        }
+    finally:
+        posts.close()
+        labels.close()
+
+
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
