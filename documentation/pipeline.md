@@ -26,6 +26,26 @@ Keyword matching is the MVP's classification rule. A positive decision records
 a keyword match; it does not establish whether the text reveals a story
 outcome.
 
+### Examples and contextual limitations
+
+With `tags` set to `["spoiler"]`, these synthetic record texts produce the
+following decisions:
+
+| Record text | Decision | Reason |
+| --- | --- | --- |
+| `SPOILER! An invented character wins.` | Positive | Case-insensitive whole-word match. |
+| `I enjoyed the soundtrack.` | Negative | No configured tag. |
+| `This spoilerish word is harmless.` | Negative | The tag is embedded in a larger word. |
+| `This is a spoiler-free review.` | Positive | The hyphen permits a whole-word match despite the spoiler-free context. |
+| `The rear spoiler improves the car's aerodynamics.` | Positive | The automotive use still matches the tag. |
+| `The imaginary hero is secretly the villain.` | Negative | A story reveal without a configured tag is missed. |
+
+The keyword MVP does not interpret context or negation. Spoiler-free reviews
+and automotive discussions can therefore receive positive decisions even
+without revealing a story outcome. It can also miss reveals that contain no
+configured tag. Contextual false positives and label correction belong to
+[issue #22](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/issues/22).
+
 ## Component ownership
 
 | Component | Responsibility | Durable state |
