@@ -439,9 +439,23 @@ def test_publisher_main_once_and_requires_dry_run(
     assert json.loads(capsys.readouterr().out)["claimed"] == 0
 
 
+@pytest.mark.parametrize(
+    ("tags", "expected_tags", "text", "expected_decision"),
+    [
+        ([" finale ", "finale", ""], ("finale",), "FINALE!", True),
+        ([], (), "finale spoiler", False),
+        ([" plot.twist ", "plot.twist"], ("plot.twist",), "PLOT.TWIST!", True),
+        (["plot.twist"], ("plot.twist",), "plotXtwist", False),
+        (["c++"], ("c++",), "C++!", True),
+    ],
+)
 def test_detector_config_processing_and_main(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    tags: list[str],
+    expected_tags: tuple[str, ...],
+    text: str,
+    expected_decision: bool,
 ) -> None:
     invalid = tmp_path / "invalid.json"
     invalid.write_text("{}", encoding="utf-8")
@@ -450,12 +464,14 @@ def test_detector_config_processing_and_main(
 
     config = tmp_path / "tags.json"
     config.write_text(
-        json.dumps({"tags": [" finale ", "finale", ""], "label_value": "cw"}),
+        json.dumps({"tags": tags, "label_value": "cw"}),
         encoding="utf-8",
     )
     detector = spoiler_detector.load_detector(config)
-    assert detector.tags == ("finale",)
+    assert detector.tags == expected_tags
     assert detector.label_value == "cw"
+    assert detector.version == "keyword-v1"
+    assert detector.detect(text).is_spoiler is expected_decision
     assert spoiler_detector.main(
         [
             "--post-database",
