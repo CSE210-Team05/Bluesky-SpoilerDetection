@@ -174,7 +174,7 @@ order that prevents positive-label loss.
    `flush`, the label is claimable and the source is completed.
 5. **DONE** — Verify negatives are acknowledged with no label job. Keep classifier
    throughput, positive output, and source completion assertions separate.
-6. Ingest a mixed case through `ShardedPostQueue`, then create one
+6. **DONE** — Ingest a mixed case through `ShardedPostQueue`, then create one
    `SpoilerWorkerInterface` per individual `PostQueue` in its `.shards`, sharing
    a `ShardedLabelQueue` for output. Choose identities that exercise multiple
    shards; assert aggregate completion and exact positive label identities.
