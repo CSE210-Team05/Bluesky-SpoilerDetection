@@ -190,7 +190,7 @@ load balancer or separately deployed service. Each worker has an independent
 adapter and asynchronous result writer. SQLite arbitrates competing claims.
 
 `spoiler_interface/spoiler_core/spoiler_detector.py` contains the detection
-logic as `isSpoiler(item) -> (id, bool)`. It has no queue, transaction, retry,
+logic as `isSpoiler(item, detector) -> (id, bool)`. It has no queue, transaction, retry,
 or label-database responsibilities. Multiple detector worker processes may
 classify in parallel. Their bounded in-process result buffers let
 classification continue while a background writer performs database I/O. A
@@ -198,10 +198,11 @@ negative result is acknowledged and discarded. A positive result is
 acknowledged only after its label job has been durably enqueued. A full result
 buffer applies backpressure instead of allowing unbounded memory or leases.
 
-The first-pass implementation runs in throughput mode: detection returns
-positive immediately for every post so queue and publisher capacity can be
-measured without classification cost. Real spoiler logic will replace this
-early return later.
+`isSpoiler` delegates record-text classification to `KeywordSpoilerDetector.detect`.
+The detector performs literal, case-insensitive whole-word matching against
+configured tags. Matching any tag produces a positive decision; no match
+produces a negative decision. Classification remains pure, while the enclosing
+interface owns the durable handoff and source acknowledgement described above.
 
 The term *detector* is used here instead of *labeler* to distinguish content
 classification from the AT Protocol labeling service that publishes labels.
