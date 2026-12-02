@@ -45,7 +45,7 @@ operators configure it, and the limitations of the keyword MVP.
    enabled, point `metrics.tag_config` at the same file. Describe dashboard
    values as configuration-file values: its normalization, defaults, and
    refresh timing differ from the detector's loaded rules.
-4. State that workers load rules at startup. Stop the coordinator, edit the
+4. **DONE** — State that workers load rules at startup. Stop the coordinator, edit the
    configuration, and start it again; keep the file unchanged during
    verification and record the normalized detector configuration as evidence.
    Hot reload and scheduling are separate work.
