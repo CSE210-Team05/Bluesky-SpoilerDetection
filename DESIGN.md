@@ -1,0 +1,237 @@
+# Design: complete issue #18 — Automatic Spoiler Detection
+
+Issue: [US-01: Automatic Spoiler Detection](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/issues/18)
+
+## User Story
+
+As a Bluesky user,
+I want posts containing spoilers to be automatically identified,
+so that I don't accidentally encounter spoilers while browsing.
+
+## Current state and scope
+
+The keyword classifier, worker loop, and durable positive-result handoff are
+implemented. Existing tests cover basic matching, mixed positive/negative
+results, asynchronous label writes, and deterministic label identity. README
+and architecture still describe an always-positive detector.
+
+This design describes the remaining verification and documentation work.
+Issue #18 ends at durable classification and label enqueue. Live publication
+belongs to #5/#19; contextual false positives and label correction belong to
+#22; scheduled rules belong to #31. No new classifier, queue schema, or
+benchmark workload is proposed here. Fix runtime defects only when the
+behavioral checks below expose them.
+
+## 1. Define and document the supported behavior
+
+### What we need to accomplish
+
+Describe exactly which posts are accepted, what the classifier matches, how
+operators configure it, and the limitations of the keyword MVP.
+
+### Implementation Plan
+
+1. Document the reader's scope in `documentation/pipeline.md`: new
+   `app.bsky.feed.post` create events, with classification of record text.
+   Updates, deletes, image contents, and other collections are outside this
+   processing path.
+2. Document literal, case-insensitive whole-word matching and positive/negative
+   decisions. Explain that matching a keyword is the MVP's classification rule,
+   rather than proof that the text reveals a story outcome.
+3. Add configuration instructions to `documentation/operations.md` for the
+   `tags`, `label_value`, and `version` fields in `config/spoiler_tags.json`.
+   Explain `detectors.tag_config` in a custom pipeline configuration and
+   `python coordinator.py --config <pipeline-config.json>`.
+4. State that workers load rules at startup: applying configuration changes
+   requires a coordinated restart. Hot reload and scheduling are separate work.
+5. Use synthetic positive and negative examples. Document known contextual
+   limitations, including spoiler-free reviews and automotive uses of
+   "spoiler", without adding #22's semantic changes to this issue.
+
+Completion evidence: the documentation names the supported input, matching
+rule, configuration procedure, restart requirement, and known limitations.
+
+## 2. Correct stale detector documentation
+
+### What we need to accomplish
+
+Make the project overview and architecture describe the classifier that
+actually runs.
+
+### Implementation Plan
+
+1. Replace the always-positive/throughput-mode statement under README's
+   **Current boundaries** with the keyword behavior implemented by
+   `KeywordSpoilerDetector.detect` and `isSpoiler`.
+2. Replace the corresponding throughput-mode paragraph in architecture's
+   **Spoiler Interface** section. Preserve the separation between pure
+   classification and queue ownership.
+3. Explain the benchmark separately: version 2 uses matching input so every
+   event is positive through real classification. An all-positive workload
+   does not mean production classification is bypassed.
+4. Search the relevant documentation for other detector-bypass claims and
+   correct statements about this behavior. Check consistency with `AGENTS.md`,
+   which already records real keyword matching.
+
+Completion evidence: the overview, architecture, runtime guide, and agent guide
+agree on classification. The strict documentation build succeeds.
+
+## 3. Verify automatic processing in replay and live modes
+
+### What we need to accomplish
+
+Show that accepted posts reach the real classifier using the configured rules,
+without per-post manual action.
+
+### Implementation Plan
+
+1. Extend `tests/test_runtime_paths.py` with a mixed replay fixture containing
+   positive, negative, and ignored events. Use temporary tag configuration and
+   temporary queue paths; exercise the real reader and detector interfaces.
+2. Extend the existing controlled WebSocket fixture to feed known positive and
+   negative create events into real post queues and the real detector. Mock
+   transport only; keep parsing, classification, and persistence real.
+3. Compare replay and WebSocket results for the same accepted inputs. Assert
+   decisions, completed post counts, and the exact positive label identities.
+   Ignored events must not become detector jobs.
+4. Test custom configuration with a keyword absent from the default file so
+   the checks detect an incorrectly wired `detectors.tag_config` path.
+5. Run a bounded coordinator replay with temporary configuration and dry-run
+   publishers. Verify successful completion and drained queues; verify that
+   only matching posts appear in dry-run output. Inspect durable handoff in
+   interface tests before publishers consume the label jobs.
+6. Record a bounded public Jetstream smoke run using
+   `python coordinator.py --config <temporary-config.json> --max-events 100`.
+   Point every database at a fresh temporary directory and disable browser
+   auto-opening. Record accepted/completed counts and configuration. A live
+   sample need not contain a matching keyword; controlled fixtures establish
+   positive behavior. Report unavailable live access as unverified.
+
+Completion evidence: deterministic tests prove both reader modes feed the
+configured classifier, and the bounded live run demonstrates actual intake
+and automatic classification. Existing `data/` files remain untouched.
+
+## 4. Strengthen classification and handoff assertions
+
+### What we need to accomplish
+
+Verify matching boundaries, exact result identity, negative handling, and the
+order that prevents positive-label loss.
+
+### Implementation Plan
+
+1. Expand the keyword test in `tests/test_pipeline.py` into a parameterized
+   matrix. With `spoiler` and `finale` configured, include:
+
+   | Input | Expected decision |
+   | --- | --- |
+   | `SPOILER!` | Positive |
+   | `(spoiler)` | Positive |
+   | `The finale is here` | Positive |
+   | `This spoilerish word is harmless` | Negative |
+   | `spoiler_2` | Negative |
+   | `An ordinary observation` | Negative |
+   | Empty text | Negative |
+
+   Also verify configured literal punctuation, trimmed/deduplicated tags, and
+   an empty tag list using the existing configuration-loading tests. Keep
+   expectations aligned with the current word-boundary rule.
+2. Extend `test_detector_function_returns_only_id_and_decision` to cover a
+   negative result and verify the returned input identifier is unchanged.
+3. Extend `test_detector_handoff_is_idempotent` to assert the positive post's
+   URI, CID, label value, detector version, and original reader timestamp.
+   Use `LabelQueue.claim` and queue metrics instead of cross-component SQL.
+4. Reuse the event synchronization in
+   `test_label_write_does_not_block_classification_worker`: while label enqueue
+   is blocked, the source remains leased and unacknowledged; after enqueue and
+   `flush`, the label is claimable and the source is completed.
+5. Verify negatives are acknowledged with no label job. Keep classifier
+   throughput, positive output, and source completion assertions separate.
+
+Completion evidence: the tests assert observable decisions, durable output,
+identity preservation, and commit-before-acknowledgement ordering.
+
+## 5. Verify recovery, retries, and duplicate delivery
+
+### What we need to accomplish
+
+Ensure failures and expired leases cannot silently lose a positive result,
+turn an error into a positive, or create a second logical label.
+
+### Implementation Plan
+
+Add focused scenarios to the existing pipeline/runtime tests, using temporary
+databases, public queue APIs, controlled clocks, and synchronization events:
+
+| Scenario | Required assertion |
+| --- | --- |
+| Classifier raises for one item in a mixed batch | Successful items complete; the failed item creates no label and follows retry/dead-job rules. |
+| Label enqueue fails before commit | The source remains recoverable; a successful retry creates one durable label. |
+| Source acknowledgement fails after label commit | Redelivery preserves the already-durable label and produces no duplicate logical label. |
+| Worker loses its lease before completion | A replacement worker can reclaim the source; the old worker cannot acknowledge the replacement's lease. |
+| Duplicate input or repeated positive delivery | Deterministic identities prevent a second logical label, including across worker recreation. |
+
+Wait for asynchronous persistence through `SpoilerWorkerInterface.flush` before
+asserting durable outcomes. Use existing `now` parameters or controlled clocks
+for lease and retry boundaries instead of long sleeps. Exercise failure points
+through owning interface methods; keep SQL out of consumers. Assert documented
+dead-job behavior when retry limits are exhausted rather than claiming every
+failed input will eventually succeed.
+
+Completion evidence: recovery tests cover each failure window, preserve pending
+or dead work appropriately, and retain exactly one logical positive result.
+
+## 6. Record evidence and satisfy the quality gate
+
+### What we need to accomplish
+
+Provide reproducible proof for every #18 acceptance criterion and a reviewable
+change that passes the repository's required checks.
+
+### Implementation Plan
+
+1. Run focused detector, handoff, and recovery tests during implementation.
+   Fix demonstrated gaps in the owning component and add assertions for the
+   corrected behavior. Preserve unrelated work and all runtime databases.
+2. Record fixture inputs, expected and actual outcomes, configuration/version,
+   commit, Python version, commands, and the bounded live-run result. Keep
+   committed evidence synthetic or aggregate; do not publish live post text,
+   user identifiers, database contents, or generated reports.
+3. Before opening or updating the implementation PR, install development
+   dependencies and run the complete local gate:
+
+   ```shell
+   python -m pip install -r requirements.txt
+   python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
+   python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
+   python -m pytest tests/performance -m performance -rA
+   python -m mkdocs build --strict
+   python -m playwright install chromium
+   python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
+   ```
+
+4. Preserve the 80% combined statement/branch coverage floor and the version 2
+   benchmark's current 100 events/second minimum. Keep its real classification
+   and all-positive workload. No benchmark-version or migration change is
+   expected; document one only if actual implementation requires it.
+5. Run the POSIX named-pipe Chromium E2E fixture in a supported environment;
+   its existing Windows skip is not passing E2E evidence. Require the stable
+   **Required quality gate**, including Python 3.11/3.13 CI coverage.
+6. Use a Conventional Commit/PR title, link #18, and explain the documentation
+   changes, tested behavior, results, and any operational implications. Update
+   `AGENTS.md` alongside any actual contract changes. Put the PR on the public
+   project board in **In review**, moving it to **Done** after merge.
+7. Link merged implementation and evidence from #18. Close the issue only
+   after its acceptance criteria are satisfied; distinguish deterministic
+   transport fixtures from the actual public Jetstream run in the results.
+
+Completion evidence: reproducible results, matching documentation, passing
+required checks, and merged implementation linked to the issue. Writing this
+design alone does not complete any runtime verification.
+
+## Implementation order
+
+Complete sections 1–2 first, then build the deterministic matching and handoff
+checks in section 4. Use those fixtures for the reader-mode checks in section 3,
+add recovery checks from section 5, and finish with section 6's validation and
+review. Reuse existing passing behavior; add code only to fix demonstrated gaps.
