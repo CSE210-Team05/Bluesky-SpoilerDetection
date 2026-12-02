@@ -103,7 +103,7 @@ Request graceful shutdown, then terminate and wait for any remaining owned
 processes within a cleanup deadline. Verify all descendants stopped, including
 on assertion failure; terminating only the coordinator can bypass its cleanup.
 
-1. Extend `tests/test_runtime_paths.py` with a mixed replay fixture containing
+1. **DONE** — Extend `tests/test_runtime_paths.py` with a mixed replay fixture containing
    positive, negative, and ignored events. Use temporary tag configuration and
    temporary queue paths; exercise the real reader and detector interfaces.
 2. Extend the existing controlled WebSocket fixture to feed known positive and
