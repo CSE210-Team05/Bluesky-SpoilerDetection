@@ -6,9 +6,11 @@ import argparse
 import asyncio
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -27,7 +29,10 @@ from spoiler_interface.spoiler_interface import (
     PostIdentifier,
     SpoilerItem,
     SpoilerWorkerInterface,
+    ShardedLabelQueue,
 )
+from Bluesky_interface.post_fetcher_interface import ShardedPostQueue
+from process_harness import group_is_running, owned_process
 
 
 def _event(sequence: int = 1) -> dict:
@@ -371,6 +376,86 @@ def test_coordinator_detector_command_uses_custom_rules(
     finally:
         posts.close()
         labels.close()
+
+
+def _bounded_pipeline_config(directory: Path, tags: Path) -> Path:
+    config = _pipeline_config(directory)
+    config["databases"].update(post_shards=2, label_shards=2)
+    config["reader"].update(enabled=True, stream_id="runtime-bounded")
+    config["detectors"].update(workers=2, tag_config=str(tags), poll_seconds=0.01)
+    config["publishers"].update(workers=2, dry_run=True, poll_seconds=0.01)
+    config["metrics"].update(open_browser=False)
+    config["supervision"].update(
+        poll_seconds=0.01, max_restarts=0, shutdown_timeout_seconds=3,
+    )
+    path = directory / "pipeline.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    coordinator.load_config(path)
+    return path
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bounded harness owns POSIX process groups")
+def test_bounded_coordinator_replay_completes_unique_posts(tmp_path: Path) -> None:
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({
+        "tags": ["orbitfall"], "label_value": "spoiler", "version": "runtime-fixture-v1",
+    }), encoding="utf-8")
+    config = _bounded_pipeline_config(tmp_path, tags)
+    replay = tmp_path / "events.jsonl"
+    events = _mixed_runtime_events()
+    replay.write_text("\n".join(json.dumps(event) for event in [events[0], *events]), encoding="utf-8")
+    output = tmp_path / "coordinator.log"
+    with owned_process(
+        [sys.executable, "coordinator.py", "--config", str(config), "--input", str(replay)],
+        cwd=coordinator.PROJECT_ROOT, output=output,
+    ) as process:
+        assert process.wait(timeout=30) == 0, output.read_text(encoding="utf-8")
+        log = output.read_text(encoding="utf-8")
+        assert "reader exited with status 0" in log
+        assert "reader finished and queues are drained" in log
+        assert "Traceback" not in log and "exceeded restart limit" not in log
+        publications = [json.loads(line) for line in log.splitlines() if line.startswith("{")]
+        identities = {
+            (item["post_uri"], item["post_cid"], item["label"])
+            for item in publications if "dry_run_published" in item
+        }
+        assert identities == {
+            ("at://did:plc:runtime-test/app.bsky.feed.post/1", "cid-1", "spoiler"),
+            ("at://did:plc:runtime-test/app.bsky.feed.post/3", "cid-3", "spoiler"),
+        }
+    assert not group_is_running(process.pid)
+    settings = coordinator.load_config(config)["databases"]
+    posts = ShardedPostQueue(coordinator.configured_post_shard_paths(settings["posts"], 2), migrate=False)
+    labels = ShardedLabelQueue(coordinator.configured_label_shard_paths(settings["labels"], 2), migrate=False)
+    try:
+        post_metrics, label_metrics = posts.metrics(), labels.metrics()
+        assert post_metrics["ingested_total"] == post_metrics["acknowledged_total"] == 3
+        assert label_metrics["enqueued_total"] == label_metrics["published_total"] == 2
+        for metrics in (post_metrics, label_metrics):
+            assert metrics["available"] == metrics["leased"] == metrics["dead"] == 0
+    finally:
+        posts.close()
+        labels.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bounded harness owns POSIX process groups")
+def test_owned_process_cleans_descendants_on_assertion_failure(tmp_path: Path) -> None:
+    child_pid = tmp_path / "child.pid"
+    command = [sys.executable, "-c", (
+        "import subprocess,sys,time; "
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+        "open(sys.argv[1],'w',encoding='utf-8').write(str(child.pid)); time.sleep(60)"
+    ), str(child_pid)]
+    with pytest.raises(AssertionError, match="forced assertion"):
+        with owned_process(command, cwd=tmp_path, output=tmp_path / "cleanup.log") as process:
+            deadline = coordinator.time.monotonic() + 5
+            while not child_pid.exists() and coordinator.time.monotonic() < deadline:
+                coordinator.time.sleep(0.01)
+            assert child_pid.exists()
+            assert group_is_running(process.pid)
+            raise AssertionError("forced assertion")
+    assert process.poll() is not None
+    assert not group_is_running(process.pid)
 
 
 @pytest.mark.parametrize(
