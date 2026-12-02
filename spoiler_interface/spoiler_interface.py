@@ -402,7 +402,54 @@ class LabelQueue:
         *,
         delay_seconds: float = 5.0,
         max_attempts: int = 5,
+        count_attempt: bool = True,
         now: float | None = None,
+    ) -> bool:
+        """Return a leased job to pending, or dead-letter it at ``max_attempts``.
+
+        ``count_attempt=False`` releases the job without spending its attempt
+        budget. Use it when the failure is not attributable to the job, such as
+        a rate limit or a publisher-wide stop; such releases never dead-letter.
+        """
+        return self._release(
+            job_id,
+            worker_id,
+            error,
+            delay_seconds=delay_seconds,
+            max_attempts=max_attempts if count_attempt else None,
+            count_attempt=count_attempt,
+            now=now,
+        )
+
+    def dead_letter(
+        self,
+        job_id: str,
+        worker_id: str,
+        error: str,
+        *,
+        now: float | None = None,
+    ) -> bool:
+        """Immediately mark a leased job dead after a permanent failure."""
+        return self._release(
+            job_id,
+            worker_id,
+            error,
+            delay_seconds=0.0,
+            max_attempts=0,
+            count_attempt=True,
+            now=now,
+        )
+
+    def _release(
+        self,
+        job_id: str,
+        worker_id: str,
+        error: str,
+        *,
+        delay_seconds: float,
+        max_attempts: int | None,
+        count_attempt: bool,
+        now: float | None,
     ) -> bool:
         timestamp = time.time() if now is None else now
         with self._connect() as connection:
@@ -418,17 +465,22 @@ class LabelQueue:
                 if row is None:
                     connection.rollback()
                     return False
-                dead = int(row["attempt_count"]) >= max_attempts
+                dead = max_attempts is not None and int(row["attempt_count"]) >= max_attempts
+                # claim() charged one attempt; refund it when the failure is
+                # not attributable to this job.
+                refund = 0 if count_attempt else 1
                 connection.execute(
                     """
                     UPDATE label_jobs SET status = ?, available_at = ?,
-                        lease_until = NULL, leased_by = NULL, last_error = ?
+                        lease_until = NULL, leased_by = NULL, last_error = ?,
+                        attempt_count = MAX(0, attempt_count - ?)
                     WHERE job_id = ?
                     """,
                     (
                         "dead" if dead else "pending",
                         timestamp if dead else timestamp + delay_seconds,
                         error[:2000],
+                        refund,
                         job_id,
                     ),
                 )
@@ -871,6 +923,7 @@ class ShardedLabelQueue:
         *,
         delay_seconds: float = 5.0,
         max_attempts: int = 5,
+        count_attempt: bool = True,
         now: float | None = None,
     ) -> bool:
         return self._shard_for_job_id(job_id).retry(
@@ -879,7 +932,20 @@ class ShardedLabelQueue:
             error,
             delay_seconds=delay_seconds,
             max_attempts=max_attempts,
+            count_attempt=count_attempt,
             now=now,
+        )
+
+    def dead_letter(
+        self,
+        job_id: str,
+        worker_id: str,
+        error: str,
+        *,
+        now: float | None = None,
+    ) -> bool:
+        return self._shard_for_job_id(job_id).dead_letter(
+            job_id, worker_id, error, now=now
         )
 
     def metrics(
