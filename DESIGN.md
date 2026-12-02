@@ -12,8 +12,9 @@ so that I don't accidentally encounter spoilers while browsing.
 
 The keyword classifier, worker loop, and durable positive-result handoff are
 implemented. Existing tests cover basic matching, mixed positive/negative
-results, asynchronous label writes, and deterministic label identity. README
-and architecture still describe an always-positive detector.
+results, asynchronous label writes, and deterministic label identity. The
+overview, architecture, runtime guide, and agent guide now describe the keyword
+detector's supported behavior.
 
 This design describes the remaining verification and documentation work.
 Issue #18 ends at durable classification and label enqueue. Live publication
