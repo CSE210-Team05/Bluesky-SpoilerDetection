@@ -121,7 +121,7 @@ on assertion failure; terminating only the coordinator can bypass its cleanup.
    positive URI/CID/label identities. Check drained queues as an additional
    condition: depth excludes dead jobs and cannot prove completion by itself.
    Inspect durable handoff in interface tests before publishers consume jobs.
-6. Record a bounded public Jetstream smoke run using
+6. **DONE** — Record a bounded public Jetstream smoke run using
    `python coordinator.py --config <temporary-config.json> --max-events 100`.
    The limit counts Jetstream messages, not accepted posts, and does not bound
    reconnect time or queue draining; retain the harness's wall-clock timeout.
