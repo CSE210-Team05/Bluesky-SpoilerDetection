@@ -182,3 +182,20 @@ rerun of unchanged code and workload passed at 146.3 events/s; both observations
 were recorded in PR #57. Later complete local gates also passed. No threshold,
 durability setting, workload, or benchmark version was relaxed. Generated
 coverage, profile, site, and browser files remain outside committed source.
+
+## Gate and migration audit
+
+The issue implementation leaves `pyproject.toml`'s combined statement/branch
+coverage floor at 80%. `config/performance.json` still specifies benchmark
+version 2, 250 events, and a minimum of 100 events/s. The benchmark still
+classifies every matching synthetic input with the real keyword detector and
+exercises durable post ingestion, positive-label enqueue, publisher claim,
+and acknowledgement. It contains no unconditional classification shortcut.
+
+Comparison with the pre-verification source commit `9155d8a` shows no changes
+to those gate settings, `benchmarks/pipeline_throughput.py`, or the stable
+`Checks` workflow. The claim guard reuses the existing `attempt_count` field:
+no schema migration or benchmark-version change is required. Queue logical
+identities, FULL synchronization, and preservation of runtime state remain
+unchanged. The process-local WAL anchor lifecycle is documented in the agent
+and architecture guides.
