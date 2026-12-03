@@ -243,7 +243,7 @@ change that passes the repository's required checks.
 1. **DONE** — Run focused detector, handoff, and recovery tests during implementation.
    Fix demonstrated gaps in the owning component and add assertions for the
    corrected behavior. Preserve unrelated work and all runtime databases.
-2. Record fixture inputs, expected and actual outcomes, configuration/version,
+2. **DONE** — Record fixture inputs, expected and actual outcomes, configuration/version,
    commit, Python version, commands, and the bounded live-run result. Keep
    committed evidence synthetic or aggregate; do not publish live post text,
    user identifiers, database contents, or generated reports.
