@@ -240,7 +240,7 @@ change that passes the repository's required checks.
 
 ### Implementation Plan
 
-1. Run focused detector, handoff, and recovery tests during implementation.
+1. **DONE** — Run focused detector, handoff, and recovery tests during implementation.
    Fix demonstrated gaps in the owning component and add assertions for the
    corrected behavior. Preserve unrelated work and all runtime databases.
 2. Record fixture inputs, expected and actual outcomes, configuration/version,
