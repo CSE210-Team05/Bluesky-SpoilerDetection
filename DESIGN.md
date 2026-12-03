@@ -267,7 +267,7 @@ change that passes the repository's required checks.
 5. **DONE** — Run the POSIX named-pipe Chromium E2E fixture in a supported environment;
    its existing Windows skip is not passing E2E evidence. Require the stable
    **Required quality gate**, including Python 3.11/3.13 CI coverage.
-6. Use a Conventional Commit/PR title, link #18, and explain the documentation
+6. **DONE** — Use a Conventional Commit/PR title, link #18, and explain the documentation
    changes, tested behavior, results, and any operational implications. Update
    `AGENTS.md` alongside any actual contract changes. Put the PR on the public
    project board in **In review**, moving it to **Done** after merge.
