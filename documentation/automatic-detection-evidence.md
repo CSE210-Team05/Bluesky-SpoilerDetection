@@ -199,3 +199,26 @@ no schema migration or benchmark-version change is required. Queue logical
 identities, FULL synchronization, and preservation of runtime state remain
 unchanged. The process-local WAL anchor lifecycle is documented in the agent
 and architecture guides.
+
+## Required CI and POSIX browser evidence
+
+The [recovery PR's Checks run](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/actions/runs/46999140697)
+is a successful `pull_request` run for exact head
+`0c9ed257e7704d0c27119495f024c62c4cf1796b`. Every component and the stable
+aggregate gate passed before merge:
+
+| CI job | Verified result |
+| --- | --- |
+| Lint | Pass |
+| Python 3.11 unit/integration coverage | 110 passed; 90.13% combined coverage |
+| Python 3.13 unit/integration coverage | 110 passed; 90.13% combined coverage |
+| Pipeline throughput | Pass against unchanged version 2 gate |
+| Render documentation | Pass in strict mode |
+| Chromium E2E | `test_coordinator_renders_processed_event_in_local_dashboard[chromium]` ran on Ubuntu; 1 passed |
+| Required quality gate | Pass |
+
+The browser-job log confirms actual named-pipe execution with no platform skip.
+Local POSIX runs also pass that case. Coverage and browser jobs report upstream
+dependency deprecation warnings but remain successful; their assertions and
+configured gates are enforced. Subsequent evidence PRs pass their own exact-head
+required checks before merge rather than relying solely on this earlier run.
