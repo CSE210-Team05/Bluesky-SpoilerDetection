@@ -260,7 +260,7 @@ change that passes the repository's required checks.
    python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
    ```
 
-4. Preserve the 80% combined statement/branch coverage floor and the version 2
+4. **DONE** — Preserve the 80% combined statement/branch coverage floor and the version 2
    benchmark's current 100 events/second minimum. Keep its real classification
    and all-positive workload. No benchmark-version or migration change is
    expected; document one only if actual implementation requires it.
