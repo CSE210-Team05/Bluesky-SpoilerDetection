@@ -247,7 +247,7 @@ change that passes the repository's required checks.
    commit, Python version, commands, and the bounded live-run result. Keep
    committed evidence synthetic or aggregate; do not publish live post text,
    user identifiers, database contents, or generated reports.
-3. Before opening or updating the implementation PR, install development
+3. **DONE** — Before opening or updating the implementation PR, install development
    dependencies and run the complete local gate:
 
    ```shell
