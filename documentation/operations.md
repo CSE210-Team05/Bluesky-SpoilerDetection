@@ -32,6 +32,74 @@ Changing a shard count triggers startup rectification. Stop all processes and
 allow the coordinator to complete this operation; do not edit shard manifests
 or move individual SQLite files manually.
 
+### Spoiler tags
+
+The default detector rules are in `config/spoiler_tags.json`:
+
+```json
+{
+  "tags": ["spoiler"],
+  "label_value": "spoiler",
+  "version": "keyword-v1"
+}
+```
+
+| Field | Purpose | Default if omitted |
+| --- | --- | --- |
+| `tags` | Array of strings to match using the [classification rule](pipeline.md#classification-rule). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array produces no positives. | Required |
+| `label_value` | Label value stored on every positive label job, independent of the matching tag. | `spoiler` |
+| `version` | Detector version stored on positive label jobs. Set it explicitly to identify the configured rules. | `keyword-v1` |
+
+To use a separate tag file, save it as `config/custom_spoiler_tags.json` and
+copy `config/pipeline.json` to `pipeline-custom.json`. Retain the other settings
+and change these properties in the copy:
+
+| Pipeline property | Value |
+| --- | --- |
+| `detectors.tag_config` | `config/custom_spoiler_tags.json` |
+| `metrics.tag_config` | `config/custom_spoiler_tags.json` (when metrics are enabled) |
+
+Point both properties at the same file when metrics are enabled. Run from the
+repository root and select the custom pipeline configuration:
+
+```shell
+python coordinator.py --config pipeline-custom.json
+```
+
+Relative tag-file paths in the pipeline configuration resolve from the
+repository root, even when the pipeline file is elsewhere. Absolute tag-file
+paths are also supported.
+
+The dashboard's tags, label value, and detector version are configuration-file
+values. Metrics converts tags to strings without trimming, removing blanks, or
+deduplicating them. If `version` is omitted, metrics displays `unknown`, while
+the detector defaults to `keyword-v1`; both default `label_value` to `spoiler`.
+Detector rules are loaded once at worker startup. The gateway re-reads the
+file on each snapshot refresh, normally about every 0.5 seconds, and the browser
+polls once per second. A failed refresh retains the last good snapshot. Thus
+the dashboard values cannot confirm the rules already loaded by a worker.
+
+### Applying rule changes and recording configuration
+
+Workers load rules at startup. Apply rule changes with a coordinator restart:
+
+1. Stop the coordinator with `Ctrl-C` and wait for it and all child processes
+   to exit.
+2. Edit the tag file selected by `detectors.tag_config`. If metrics are enabled,
+   keep `metrics.tag_config` pointing at the same file.
+3. Record the selected pipeline and tag-file paths and the normalized detector
+   configuration for verification: the ordered `tags` after trimming, dropping
+   blanks, and removing exact duplicates, plus the effective `label_value` and
+   `version`, including defaults described above. Retain this record with the
+   verification results.
+4. Start the coordinator again with the same pipeline configuration. For the
+   custom configuration above, use
+   `python coordinator.py --config pipeline-custom.json`.
+
+Keep the tag file unchanged from recording its configuration through the end
+of verification so every worker loads the same rules. Hot reload and scheduled
+rule changes are separate work; a dashboard refresh does not reload workers.
+
 ## Dashboard and health
 
 The coordinator serves the dashboard and JSON metrics from the same loopback

@@ -6,9 +6,11 @@ import argparse
 import asyncio
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -26,7 +28,12 @@ from spoiler_interface.spoiler_interface import (
     LabelQueue,
     PostIdentifier,
     SpoilerItem,
+    SpoilerWorkerInterface,
+    ShardedLabelQueue,
 )
+from Bluesky_interface.post_fetcher_interface import ShardedPostQueue
+from process_harness import group_is_running, owned_process
+from jetstream_smoke import verify_counts
 
 
 def _event(sequence: int = 1) -> dict:
@@ -42,6 +49,88 @@ def _event(sequence: int = 1) -> dict:
             "record": {"text": "runtime spoiler test"},
         },
     }
+
+
+def _mixed_runtime_events() -> list[dict]:
+    events = [_event(sequence) for sequence in range(1, 7)]
+    events[0]["commit"]["record"]["text"] = "ORBITFALL! A synthetic ending."
+    events[1]["commit"]["record"]["text"] = "An ordinary observation"
+    events[2]["commit"]["record"]["text"] = "(orbitfall) is announced."
+    events[3]["commit"]["operation"] = "update"
+    events[4]["commit"]["operation"] = "delete"
+    events[5]["commit"]["collection"] = "app.bsky.feed.like"
+    for event in events[3:]:
+        event["commit"]["record"]["text"] = "ORBITFALL! Ignored input."
+    events.append({"seq": 7, "kind": "identity", "did": "did:plc:runtime-test"})
+    return events
+
+
+def _runtime_queues(directory: Path) -> tuple[PostQueue, LabelQueue, Path]:
+    directory.mkdir(parents=True, exist_ok=True)
+    tag_config = directory / "tags.json"
+    tag_config.write_text(json.dumps({
+        "tags": ["orbitfall"], "label_value": "spoiler", "version": "runtime-fixture-v1",
+    }), encoding="utf-8")
+    return PostQueue(directory / "posts.sqlite3"), LabelQueue(directory / "labels.sqlite3"), tag_config
+
+
+def _classify_runtime_posts(posts: PostQueue, labels: LabelQueue, tag_config: Path) -> dict:
+    decisions: dict[tuple[str, str], bool] = {}
+
+    class RecordingWorker(SpoilerWorkerInterface):
+        def submit_result(self, identifier: PostIdentifier, is_spoiler: bool) -> None:
+            decisions[(identifier.post_uri, identifier.post_cid)] = is_spoiler
+            super().submit_result(identifier, is_spoiler)
+
+    detector = spoiler_detector.load_detector(tag_config)
+    with RecordingWorker(
+        posts, labels, "runtime-classifier",
+        label_value=detector.label_value, detector_version=detector.version,
+    ) as worker:
+        counts = spoiler_detector.process_once(worker, detector, batch_size=100)
+        persisted = worker.flush()
+    return {
+        "decisions": decisions, "counts": counts, "persisted": persisted,
+        "posts": posts.metrics(), "labels": labels.metrics(),
+        "label_jobs": [delivery.job for delivery in labels.claim("runtime-observer", limit=100)],
+    }
+
+
+def _assert_mixed_runtime_result(result: dict) -> None:
+    assert result["counts"] == {"claimed": 3, "positive": 2, "negative": 1, "failed": 0}
+    assert result["persisted"] == {"positive": 2, "negative": 1, "failed": 0}
+    assert result["decisions"] == {
+        ("at://did:plc:runtime-test/app.bsky.feed.post/1", "cid-1"): True,
+        ("at://did:plc:runtime-test/app.bsky.feed.post/2", "cid-2"): False,
+        ("at://did:plc:runtime-test/app.bsky.feed.post/3", "cid-3"): True,
+    }
+    assert result["posts"]["ingested_total"] == result["posts"]["acknowledged_total"] == 3
+    assert result["posts"]["available"] == result["posts"]["dead"] == 0
+    assert result["labels"]["enqueued_total"] == 2
+    assert result["labels"]["dead"] == 0
+    jobs = result["label_jobs"]
+    assert len(jobs) == 2
+    assert {(job.post_uri, job.post_cid, job.label_value) for job in jobs} == {
+        ("at://did:plc:runtime-test/app.bsky.feed.post/1", "cid-1", "spoiler"),
+        ("at://did:plc:runtime-test/app.bsky.feed.post/3", "cid-3", "spoiler"),
+    }
+    assert all(job.detector_version == "runtime-fixture-v1" for job in jobs)
+    assert all(job.pipeline_started_at == 1000.0 for job in jobs)
+
+
+def test_mixed_replay_automatically_classifies_configured_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("time.time", lambda: 1000.0)
+    posts, labels, tag_config = _runtime_queues(tmp_path)
+    replay = tmp_path / "events.jsonl"
+    replay.write_text("\n".join(json.dumps(event) for event in _mixed_runtime_events()), encoding="utf-8")
+    with replay.open(encoding="utf-8") as source:
+        assert post_fetcher.PostReader(posts, "runtime-mixed").run(
+            post_fetcher.json_line_events(source)
+        ) == 3
+    assert posts.get_cursor("runtime-mixed") == 7
+    _assert_mixed_runtime_result(_classify_runtime_posts(posts, labels, tag_config))
 
 
 @pytest.mark.parametrize(
@@ -103,86 +192,73 @@ def test_jetstream_url_and_receive_validate_inputs() -> None:
         asyncio.run(post_fetcher.receive_jetstream_message(SimpleNamespace(), 0))
 
 
+class _ControlledSocket:
+    def __init__(self, messages: list[str | bytes]):
+        self.messages = list(messages)
+
+    async def recv(self) -> str | bytes:
+        return self.messages.pop(0)
+
+
+class _ControlledConnection:
+    def __init__(self, socket: _ControlledSocket | None = None, error: Exception | None = None):
+        self.socket = socket
+        self.error = error
+
+    async def __aenter__(self) -> _ControlledSocket:
+        if self.error is not None:
+            raise self.error
+        assert self.socket is not None
+        return self.socket
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+
 def test_live_reader_rotates_endpoints_and_records_invalid_messages(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class RecordingQueue:
-        def __init__(self) -> None:
-            self.cursor = None
-            self.connection_states: list[tuple[bool, bool]] = []
-            self.invalid = 0
-
-        def get_cursor(self, _stream_id: str) -> int | None:
-            return self.cursor
-
-        def set_stream_connected(
-            self, _stream_id: str, connected: bool, *, reconnect: bool = False
-        ) -> None:
-            self.connection_states.append((connected, reconnect))
-
-        def record_invalid_event(self, _stream_id: str) -> None:
-            self.invalid += 1
-
-        def enqueue_and_checkpoint(
-            self,
-            jobs: list,
-            *,
-            stream_id: str,
-            sequence: int,
-            source_event_at: float | None = None,
-        ) -> int:
-            del stream_id, source_event_at
-            self.cursor = sequence
-            return len(jobs)
-
-    class Socket:
-        def __init__(self) -> None:
-            self.messages = [json.dumps(_event()).encode(), "[]"]
-
-        async def recv(self) -> str | bytes:
-            return self.messages.pop(0)
-
-    class Connection:
-        def __init__(self, socket: Socket | None = None, error: Exception | None = None):
-            self.socket = socket
-            self.error = error
-
-        async def __aenter__(self):
-            if self.error is not None:
-                raise self.error
-            return self.socket
-
-        async def __aexit__(self, *_args: object) -> None:
-            return None
+    monkeypatch.setattr("time.time", lambda: 1000.0)
+    posts, labels, tag_config = _runtime_queues(tmp_path)
+    messages: list[str | bytes] = [json.dumps(event).encode() for event in _mixed_runtime_events()]
+    messages.append("[]")
 
     attempts = 0
+    connection_states: list[bool] = []
 
-    def connect(_url: str, **_kwargs: object) -> Connection:
+    class ObservedSocket(_ControlledSocket):
+        async def recv(self) -> str | bytes:
+            connection_states.append(bool(posts.metrics()["stream_connected"]))
+            return await super().recv()
+
+    def connect(_url: str, **_kwargs: object) -> _ControlledConnection:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            return Connection(error=OSError("first endpoint unavailable"))
-        return Connection(socket=Socket())
+            return _ControlledConnection(error=OSError("first endpoint unavailable"))
+        return _ControlledConnection(socket=ObservedSocket(messages))
 
     async def no_sleep(_seconds: float) -> None:
         return None
 
     monkeypatch.setattr("websockets.asyncio.client.connect", connect)
     monkeypatch.setattr(post_fetcher.asyncio, "sleep", no_sleep)
-    queue = RecordingQueue()
     result = asyncio.run(
         post_fetcher.run_live_reader(
-            post_fetcher.PostReader(queue, "runtime"),  # type: ignore[arg-type]
+            post_fetcher.PostReader(posts, "runtime-mixed"),
             ["wss://one.test/subscribe", "wss://two.test/subscribe"],
-            max_events=2,
+            max_events=len(messages),
             initial_backoff=0.01,
         )
     )
 
-    assert result == {"received": 2, "accepted": 1, "invalid": 1}
-    assert queue.invalid == 1
+    assert result == {"received": 8, "accepted": 3, "invalid": 1}
+    assert posts.metrics()["stream_invalid_total"] == 1
+    assert posts.metrics()["stream_connected"] is False
+    assert posts.get_cursor("runtime-mixed") == 7
     assert attempts == 2
-    assert queue.connection_states == [(False, False), (True, False), (False, False)]
+    assert connection_states == [True] * 8
+    _assert_mixed_runtime_result(_classify_runtime_posts(posts, labels, tag_config))
 
 
 def test_live_reader_rejects_empty_endpoint_list() -> None:
@@ -215,6 +291,43 @@ def test_post_fetcher_main_supports_replay_and_live_modes(
     assert json.loads(capsys.readouterr().out)["received"] == 0
 
 
+def test_replay_and_websocket_produce_identical_classifications_and_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("time.time", lambda: 1000.0)
+    events = _mixed_runtime_events()
+    replay_posts, replay_labels, replay_tags = _runtime_queues(tmp_path / "replay")
+    assert post_fetcher.PostReader(replay_posts, "runtime-mixed").run(
+        post_fetcher.json_line_events(json.dumps(event) for event in events)
+    ) == 3
+    replay_result = _classify_runtime_posts(replay_posts, replay_labels, replay_tags)
+
+    live_posts, live_labels, live_tags = _runtime_queues(tmp_path / "websocket")
+    socket = _ControlledSocket([json.dumps(event).encode() for event in events])
+    monkeypatch.setattr(
+        "websockets.asyncio.client.connect",
+        lambda _url, **_kwargs: _ControlledConnection(socket),
+    )
+    assert asyncio.run(post_fetcher.run_live_reader(
+        post_fetcher.PostReader(live_posts, "runtime-mixed"),
+        ["wss://controlled.test/subscribe"], max_events=len(events),
+    )) == {"received": 7, "accepted": 3, "invalid": 0}
+    live_result = _classify_runtime_posts(live_posts, live_labels, live_tags)
+
+    for result in (replay_result, live_result):
+        _assert_mixed_runtime_result(result)
+    for field in ("decisions", "counts", "persisted"):
+        assert replay_result[field] == live_result[field]
+    assert replay_result["posts"]["acknowledged_total"] == live_result["posts"]["acknowledged_total"] == 3
+    assert {
+        (job.job_id, job.post_uri, job.post_cid, job.label_value)
+        for job in replay_result["label_jobs"]
+    } == {
+        (job.job_id, job.post_uri, job.post_cid, job.label_value)
+        for job in live_result["label_jobs"]
+    }
+
+
 def _pipeline_config(tmp_path: Path) -> dict:
     return {
         "databases": {
@@ -229,6 +342,139 @@ def _pipeline_config(tmp_path: Path) -> dict:
         "metrics": {"enabled": False},
         "supervision": {"poll_seconds": 0, "restart_delay_seconds": 0},
     }
+
+
+def test_coordinator_detector_command_uses_custom_rules(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    posts, labels, tags = _runtime_queues(tmp_path)
+    try:
+        default = spoiler_detector.load_detector(coordinator.PROJECT_ROOT / "config/spoiler_tags.json")
+        assert not default.detect("ORBITFALL!").is_spoiler
+        assert post_fetcher.PostReader(posts, "custom-rules").run(_mixed_runtime_events()) == 3
+        config = _pipeline_config(tmp_path)
+        config["detectors"].update(workers=1, tag_config=str(tags))
+        path = tmp_path / "pipeline.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        specs = coordinator.build_component_specs(
+            coordinator.load_config(path),
+            post_database_paths=[tmp_path / "posts.sqlite3"],
+            label_database_paths=[tmp_path / "labels.sqlite3"],
+        )
+        assert len(specs) == 1
+        command = specs[0].command
+        assert command[command.index("--config") + 1] == str(tags)
+        assert spoiler_detector.main([*command[3:], "--once"]) == 0
+        assert json.loads(capsys.readouterr().out) == {
+            "claimed": 3, "positive": 2, "negative": 1, "failed": 0,
+        }
+        assert posts.metrics()["acknowledged_total"] == 3
+        jobs = [delivery.job for delivery in labels.claim("custom-observer", limit=10)]
+        assert {(job.post_cid, job.label_value, job.detector_version) for job in jobs} == {
+            ("cid-1", "spoiler", "runtime-fixture-v1"),
+            ("cid-3", "spoiler", "runtime-fixture-v1"),
+        }
+    finally:
+        posts.close()
+        labels.close()
+
+
+def _bounded_pipeline_config(directory: Path, tags: Path) -> Path:
+    config = _pipeline_config(directory)
+    config["databases"].update(post_shards=2, label_shards=2)
+    config["reader"].update(enabled=True, stream_id="runtime-bounded")
+    config["detectors"].update(workers=2, tag_config=str(tags), poll_seconds=0.01)
+    config["publishers"].update(workers=2, dry_run=True, poll_seconds=0.01)
+    config["metrics"].update(open_browser=False)
+    config["supervision"].update(
+        poll_seconds=0.01, max_restarts=0, shutdown_timeout_seconds=3,
+    )
+    path = directory / "pipeline.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    coordinator.load_config(path)
+    return path
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bounded harness owns POSIX process groups")
+def test_bounded_coordinator_replay_completes_unique_posts(tmp_path: Path) -> None:
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({
+        "tags": ["orbitfall"], "label_value": "spoiler", "version": "runtime-fixture-v1",
+    }), encoding="utf-8")
+    config = _bounded_pipeline_config(tmp_path, tags)
+    replay = tmp_path / "events.jsonl"
+    events = _mixed_runtime_events()
+    replay.write_text("\n".join(json.dumps(event) for event in [events[0], *events]), encoding="utf-8")
+    output = tmp_path / "coordinator.log"
+    with owned_process(
+        [sys.executable, "coordinator.py", "--config", str(config), "--input", str(replay)],
+        cwd=coordinator.PROJECT_ROOT, output=output,
+    ) as process:
+        assert process.wait(timeout=30) == 0, output.read_text(encoding="utf-8")
+        log = output.read_text(encoding="utf-8")
+        assert "reader exited with status 0" in log
+        assert "reader finished and queues are drained" in log
+        assert "Traceback" not in log and "exceeded restart limit" not in log
+        publications = [json.loads(line) for line in log.splitlines() if line.startswith("{")]
+        identities = {
+            (item["post_uri"], item["post_cid"], item["label"])
+            for item in publications if "dry_run_published" in item
+        }
+        assert identities == {
+            ("at://did:plc:runtime-test/app.bsky.feed.post/1", "cid-1", "spoiler"),
+            ("at://did:plc:runtime-test/app.bsky.feed.post/3", "cid-3", "spoiler"),
+        }
+    assert not group_is_running(process.pid)
+    settings = coordinator.load_config(config)["databases"]
+    posts = ShardedPostQueue(coordinator.configured_post_shard_paths(settings["posts"], 2), migrate=False)
+    labels = ShardedLabelQueue(coordinator.configured_label_shard_paths(settings["labels"], 2), migrate=False)
+    try:
+        post_metrics, label_metrics = posts.metrics(), labels.metrics()
+        assert post_metrics["ingested_total"] == post_metrics["acknowledged_total"] == 3
+        assert label_metrics["enqueued_total"] == label_metrics["published_total"] == 2
+        for metrics in (post_metrics, label_metrics):
+            assert metrics["available"] == metrics["leased"] == metrics["dead"] == 0
+    finally:
+        posts.close()
+        labels.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bounded harness owns POSIX process groups")
+def test_owned_process_cleans_descendants_on_assertion_failure(tmp_path: Path) -> None:
+    child_pid = tmp_path / "child.pid"
+    command = [sys.executable, "-c", (
+        "import subprocess,sys,time; "
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+        "open(sys.argv[1],'w',encoding='utf-8').write(str(child.pid)); time.sleep(60)"
+    ), str(child_pid)]
+    with pytest.raises(AssertionError, match="forced assertion"):
+        with owned_process(command, cwd=tmp_path, output=tmp_path / "cleanup.log") as process:
+            deadline = coordinator.time.monotonic() + 5
+            while not child_pid.exists() and coordinator.time.monotonic() < deadline:
+                coordinator.time.sleep(0.01)
+            assert child_pid.exists()
+            assert group_is_running(process.pid)
+            raise AssertionError("forced assertion")
+    assert process.poll() is not None
+    assert not group_is_running(process.pid)
+
+
+@pytest.mark.parametrize("failure", [None, "no-intake", "unacknowledged", "dead", "unpublished", "backlog"])
+def test_live_smoke_requires_intake_completion_and_no_dead_jobs(failure: str | None) -> None:
+    reader = {"received": 100, "accepted": 3}
+    posts = {"ingested_total": 3, "acknowledged_total": 3, "dead": 0, "available": 0, "leased": 0}
+    labels = {"enqueued_total": 2, "published_total": 2, "dead": 0, "available": 0, "leased": 0}
+    if failure == "no-intake":
+        reader["accepted"] = posts["ingested_total"] = posts["acknowledged_total"] = 0
+    elif failure == "unacknowledged":
+        posts["acknowledged_total"] = 2
+    elif failure == "dead":
+        labels["dead"] = 1
+    elif failure == "unpublished":
+        labels["published_total"] = 1
+    elif failure == "backlog":
+        posts["leased"] = 1
+    assert verify_counts(reader, posts, labels) is (failure is None)
 
 
 @pytest.mark.parametrize(
@@ -439,9 +685,23 @@ def test_publisher_main_once_and_requires_dry_run(
     assert json.loads(capsys.readouterr().out)["claimed"] == 0
 
 
+@pytest.mark.parametrize(
+    ("tags", "expected_tags", "text", "expected_decision"),
+    [
+        ([" finale ", "finale", ""], ("finale",), "FINALE!", True),
+        ([], (), "finale spoiler", False),
+        ([" plot.twist ", "plot.twist"], ("plot.twist",), "PLOT.TWIST!", True),
+        (["plot.twist"], ("plot.twist",), "plotXtwist", False),
+        (["c++"], ("c++",), "C++!", True),
+    ],
+)
 def test_detector_config_processing_and_main(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    tags: list[str],
+    expected_tags: tuple[str, ...],
+    text: str,
+    expected_decision: bool,
 ) -> None:
     invalid = tmp_path / "invalid.json"
     invalid.write_text("{}", encoding="utf-8")
@@ -450,12 +710,14 @@ def test_detector_config_processing_and_main(
 
     config = tmp_path / "tags.json"
     config.write_text(
-        json.dumps({"tags": [" finale ", "finale", ""], "label_value": "cw"}),
+        json.dumps({"tags": tags, "label_value": "cw"}),
         encoding="utf-8",
     )
     detector = spoiler_detector.load_detector(config)
-    assert detector.tags == ("finale",)
+    assert detector.tags == expected_tags
     assert detector.label_value == "cw"
+    assert detector.version == "keyword-v1"
+    assert detector.detect(text).is_spoiler is expected_decision
     assert spoiler_detector.main(
         [
             "--post-database",

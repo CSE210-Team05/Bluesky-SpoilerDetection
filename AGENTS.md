@@ -61,9 +61,18 @@ behavior to the owning interface and exercise it through that public API.
   source post is acknowledged. Reversing that order can lose labels.
 - A publication is acknowledged only after the publishing client succeeds.
 - Retries and expired leases must not create a second logical job.
+- `PostQueue.acknowledge` and `PostQueue.retry` require the `attempt_count`
+  captured in `ClaimedPost`. They reject expired or replaced claims, including
+  reclaim under the same worker ID. The handoff adapter forwards that captured
+  count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
 - The post URI, CID, and label value form the label publication identity.
 - SQLite databases must be on local disk, not a network filesystem.
+- Queue instances are process-local and retain idle WAL anchors to avoid
+  checkpointing on every operation. Operation connections use `FULL`
+  synchronization. Close queues and sharded facades before rectifying their
+  paths; read-only `migrate=False` adapters do not open anchors. Construct fresh
+  queue instances in child processes instead of passing live connections.
 - Configured shard counts are authoritative. Startup rectification must preserve
   active/dead jobs, counters, metric buckets, stream state, cursors, and
   published-label idempotency history before switching manifests.
@@ -78,6 +87,11 @@ behavior to the owning interface and exercise it through that public API.
 The keyword detector performs case-insensitive whole-word matching against
 `config/spoiler_tags.json`. Do not add an unconditional result or another
 shortcut around classification for benchmarks or demos.
+
+Workers load rules at startup. Stop the coordinator before editing the tag
+configuration, then restart it. Keep that file unchanged during verification
+and record the normalized detector configuration with the results. Dashboard
+configuration-file values do not confirm a worker's loaded rules.
 
 Keep these metrics distinct:
 
@@ -138,6 +152,17 @@ python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
 
 The combined statement/branch coverage gate is 80%. Add behavioral assertions,
 not exclusions or superficial execution, when coverage drops.
+
+Bounded coordinator verification uses `tests/process_harness.py` on POSIX. It
+owns the coordinator and descendants in a process group, uses temporary queues
+and file-backed logs, and verifies cleanup after failures. These subprocess
+checks skip on Windows; run them on POSIX for evidence. A native Windows
+subprocess harness must own its descendants with a Job Object.
+
+On POSIX, `python tests/jetstream_smoke.py --commit <source-commit> --timeout 60`
+runs a temporary two-shard, dry-run public Jetstream check. It limits intake to
+100 messages, owns subprocess cleanup, and prints aggregate evidence only. A
+timeout, no accepted posts, or incomplete acknowledgement is unverified.
 
 Useful runtime commands:
 
