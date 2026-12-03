@@ -264,7 +264,7 @@ change that passes the repository's required checks.
    benchmark's current 100 events/second minimum. Keep its real classification
    and all-positive workload. No benchmark-version or migration change is
    expected; document one only if actual implementation requires it.
-5. Run the POSIX named-pipe Chromium E2E fixture in a supported environment;
+5. **DONE** — Run the POSIX named-pipe Chromium E2E fixture in a supported environment;
    its existing Windows skip is not passing E2E evidence. Require the stable
    **Required quality gate**, including Python 3.11/3.13 CI coverage.
 6. Use a Conventional Commit/PR title, link #18, and explain the documentation
