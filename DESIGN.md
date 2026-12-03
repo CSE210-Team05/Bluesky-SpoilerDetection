@@ -11,17 +11,20 @@ so that I don't accidentally encounter spoilers while browsing.
 ## Current state and scope
 
 The keyword classifier, worker loop, and durable positive-result handoff are
-implemented. Existing tests cover basic matching, mixed positive/negative
-results, asynchronous label writes, and deterministic label identity. The
+implemented and verified. Tests cover matching boundaries, custom rules,
+mixed replay/WebSocket classification, durable ordering, deterministic identity,
+failure/retry behavior, stale claims, and abrupt worker recovery. The
 overview, architecture, runtime guide, and agent guide now describe the keyword
 detector's supported behavior.
 
-This design describes the remaining verification and documentation work.
+The implementation plans below record the verification and documentation work.
+Reproducible synthetic results, aggregate public intake, and passing quality
+checks are recorded in [the evidence report](documentation/automatic-detection-evidence.md).
 Issue #18 ends at durable classification and label enqueue. Live publication
 belongs to #5/#19; contextual false positives and label correction belong to
 #22; scheduled rules belong to #31. No new classifier or benchmark workload
-is proposed here. Recovery work includes guarding stale claim attempts;
-any required schema change must include compatible migrations.
+is proposed here. Recovery guards use captured claim-attempt counts in the
+existing schema; no database migration or benchmark-version change was needed.
 
 ## 1. Define and document the supported behavior
 
@@ -203,8 +206,8 @@ databases, public queue APIs, controlled clocks, and synchronization events:
 | Duplicate input or repeated positive delivery | Deterministic identities prevent a second logical label, including across worker recreation. |
 | Worker is forcibly terminated before label commit or after commit but before source acknowledgement | After restart and reclaim, each positive source has one logical label and completes without lost work. |
 
-Current acknowledgement/retry checks omit claim-attempt identity, so same-ID
-reclaim can accept a stale operation. Reproduce this failure and guard both
+The original acknowledgement/retry checks omitted claim-attempt identity, so
+same-ID reclaim could accept a stale operation. Reproduce this failure and guard both
 operations against the specific claim attempt in the owning post queue and
 handoff adapter. Reuse the captured attempt count where possible, keep logical
 job IDs unchanged, and migrate existing databases if a schema change is needed.

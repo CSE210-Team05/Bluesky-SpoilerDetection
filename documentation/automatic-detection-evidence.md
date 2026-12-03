@@ -248,3 +248,23 @@ after merge. The WAL lifecycle and required claim-attempt argument are documente
 in `AGENTS.md` and the architecture guide; no schema or benchmark-version change
 is needed. PR validation records retain local limitations and require the stable
 CI gate before merge.
+
+## Issue #18 acceptance audit
+
+All six acceptance criteria have implementation and reproducible evidence:
+
+| Acceptance criterion | Evidence |
+| --- | --- |
+| Supported keyword MVP scope, configuration and limitations; corrected stale descriptions | `pipeline.md`, `operations.md`, README, architecture and agent guide; merged documentation PRs #35–43. |
+| Accepted replay/live posts classify automatically using active rules | Mixed replay and controlled WebSocket fixtures, custom coordinator command, bounded coordinator replay, and the actual 100-message public intake above; PRs #50 and #52–56. |
+| Case, whole-word/punctuation boundaries, configured tags and negatives | Parameterized matching/configuration matrix and unchanged identifier results; PRs #44–45. |
+| Exact positive identity and durable enqueue before source ack; no negative labels | Handoff identity, blocked-writer ordering, negative and mixed-shard cases; PRs #46–49. |
+| Mixed errors, expired leases and replay/retry preserve results without duplicates | Captured-attempt guard, recovery scenarios, repeated handoff and both abrupt-crash windows; PR #57. |
+| Reproducible inputs/outcomes/version and passing required checks; linked implementation | This evidence report, exact-head Python 3.11/3.13 coverage and actual POSIX Chromium logs, merged evidence PRs, and [metadata audit PR #65](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/65). |
+
+The public run establishes actual intake and automatic classification of 60
+accepted posts. Its lack of positive matches is explicit; deterministic
+transport fixtures establish positive output. Dry-run publication is used only
+to drain the verification pipeline. Live label distribution, contextual
+correction, and rule scheduling remain the separate issues identified by the
+design. Runtime state and generated reports are preserved outside Git.
