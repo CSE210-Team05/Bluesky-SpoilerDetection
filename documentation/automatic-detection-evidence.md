@@ -222,3 +222,29 @@ Local POSIX runs also pass that case. Coverage and browser jobs report upstream
 dependency deprecation warnings but remain successful; their assertions and
 configured gates are enforced. Subsequent evidence PRs pass their own exact-head
 required checks before merge rather than relying solely on this earlier run.
+
+## Merged implementation and review metadata
+
+Each step is merged into `18-us-01-automatic-spoiler-detection`, with its DONE
+marker committed separately after merge. The implementation links are:
+
+| Plan area | Merged pull requests |
+| --- | --- |
+| Supported input, matching, configuration, restart and limitations | [#35](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/35), [#36](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/36), [#37](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/37), [#38](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/38), [#39](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/39) |
+| Corrected detector and benchmark documentation | [#40](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/40), [#41](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/41), [#42](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/42), [#43](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/43) |
+| Matching, identity, durable ordering, negatives and sharded handoff | [#44](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/44), [#45](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/45), [#46](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/46), [#47](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/47), [#48](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/48), [#49](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/49) |
+| Replay, controlled WebSocket, parity and custom configuration | [#50](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/50), [#52](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/52), [#53](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/53), [#54](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/54) |
+| Bounded coordinator replay and actual public Jetstream smoke | [#55](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/55), [#56](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/56) |
+| Failure, retry, stale-claim and abrupt-crash recovery | [#57](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/57) |
+| Focused results, fixture evidence, complete local gate, policy and CI | [#58](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/58), [#60](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/60), [#61](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/61), [#62](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/62), [#64](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/64) |
+
+The metadata audit verifies Conventional Commit-style titles and #18 references.
+It corrects the first documentation PR's default template/title and replaces
+the stacked PRs' obsolete outage-pending descriptions with their final merge
+status. The initial documentation PRs are also recorded as merged on the
+[public delivery board](https://github.com/orgs/CSE210-Team05/projects/5).
+Active implementation/evidence PRs use **In review** and move to **Done** only
+after merge. The WAL lifecycle and required claim-attempt argument are documented
+in `AGENTS.md` and the architecture guide; no schema or benchmark-version change
+is needed. PR validation records retain local limitations and require the stable
+CI gate before merge.
