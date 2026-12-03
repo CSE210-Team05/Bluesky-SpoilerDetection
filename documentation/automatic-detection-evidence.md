@@ -145,3 +145,40 @@ sharded handoff separately processes 12 posts across multiple post shards with
 six positive labels and six negatives; label URI, CID, value, detector version,
 and original acceptance timestamp remain intact. A blocked label write leaves
 its source leased and unacknowledged until durable enqueue completes.
+
+## Complete local validation
+
+The development environment was installed from `requirements.txt` and commands
+ran from a tracked-source snapshot on Ubuntu local disk using Python 3.12.3.
+The snapshot committed as `9c6e43a4d325524573d16b49ef5b5163e7fead7e` passed:
+
+```shell
+python -m pip install -r requirements.txt
+python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
+python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
+python -m pytest tests/performance -m performance -rA
+python -m mkdocs build --strict
+python -m playwright install chromium
+python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
+```
+
+| Local check | Observed result |
+| --- | --- |
+| Pylint | Pass, 10.00/10 |
+| Unit/integration tests | 110 passed |
+| Combined statement/branch coverage | 90.13%, above 80% |
+| Version 2 throughput | 250 events in 1.741 seconds; 143.6 events/s, above 100 |
+| Strict MkDocs | Pass |
+| Chromium installation | Successful |
+| POSIX named-pipe Chromium E2E | 1 passed; no platform skip |
+
+The upstream pytest-playwright fixture emits a deprecation warning about
+session-scoped instance-method fixtures; the browser test passes. Native
+Windows skips of the named-pipe or process-group tests are not passing evidence.
+
+The earlier recovery snapshot had a local throughput failure at 71.7 events/s.
+Its profile spent 2.865 of 3.483 seconds (82%) in SQLite commits. One justified
+rerun of unchanged code and workload passed at 146.3 events/s; both observations
+were recorded in PR #57. Later complete local gates also passed. No threshold,
+durability setting, workload, or benchmark version was relaxed. Generated
+coverage, profile, site, and browser files remain outside committed source.
