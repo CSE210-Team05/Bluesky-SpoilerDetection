@@ -274,7 +274,7 @@ change that passes the repository's required checks.
    changes, tested behavior, results, and any operational implications. Update
    `AGENTS.md` alongside any actual contract changes. Put the PR on the public
    project board in **In review**, moving it to **Done** after merge.
-7. Link merged implementation and evidence from #18. Close the issue only
+7. **DONE** — Link merged implementation and evidence from #18. Close the issue only
    after its acceptance criteria are satisfied; distinguish deterministic
    transport fixtures from the actual public Jetstream run in the results.
 
