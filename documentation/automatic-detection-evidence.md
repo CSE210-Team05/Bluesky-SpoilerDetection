@@ -79,3 +79,69 @@ restart/reclaim. Graceful worker recreation is tested separately. Blocked
 thread writers are released in `finally` before flushing. Clocks control
 leases/retries; no long sleeps establish those boundaries. Queue observations
 use owning public interfaces, and all inputs and databases are synthetic.
+
+## Deterministic fixture inputs and results
+
+Run the detector, handoff, and runtime suites from the repository root using
+the development environment:
+
+```shell
+python -m pytest tests/test_pipeline.py tests/test_runtime_paths.py
+```
+
+The source tree committed as `0c9ed257e7704d0c27119495f024c62c4cf1796b`
+passed all 110 cases on Ubuntu/Python 3.12.3. Expected and observed decisions
+agree in the following whole-word matrix with `tags: ["spoiler", "finale"]`,
+`label_value: "spoiler"`, and `version: "keyword-v1"`:
+
+| Synthetic text | Expected / observed |
+| --- | --- |
+| `SPOILER!` | Positive / positive |
+| `(spoiler)` | Positive / positive |
+| `The finale is here` | Positive / positive |
+| `The FINALE spoiler is here` | Positive / positive; both tags match |
+| `This spoilerish word is harmless` | Negative / negative |
+| `spoiler_2` | Negative / negative |
+| `An ordinary observation` | Negative / negative |
+| Empty text | Negative / negative |
+
+Configuration cases verify that `" finale "`, `"finale"`, and `""` normalize
+to one `finale` tag; an empty tag list yields no match. Literal `plot.twist`
+matches `PLOT.TWIST!` and rejects `plotXtwist`; literal `c++` matches `C++!`.
+Positive and negative `isSpoiler` results preserve the input identifier.
+
+The reader-mode fixtures load `tags: ["orbitfall"]`, `label_value: "spoiler"`,
+and `version: "runtime-fixture-v1"`. `orbitfall` is absent from the default
+configuration, and the coordinator-generated detector command is separately
+tested with this custom rules path. Acceptance time is controlled at `1000.0`:
+
+| Sequence and event | Synthetic record text | Expected / observed |
+| --- | --- | --- |
+| 1, post create | `ORBITFALL! A synthetic ending.` | Positive / positive |
+| 2, post create | `An ordinary observation` | Negative / negative |
+| 3, post create | `(orbitfall) is announced.` | Positive / positive |
+| 4, post update | `ORBITFALL! Ignored input.` | Ignored / ignored |
+| 5, post delete | `ORBITFALL! Ignored input.` | Ignored / ignored |
+| 6, like create | `ORBITFALL! Ignored input.` | Ignored / ignored |
+| 7, identity event | No record text | Ignored / ignored |
+
+Replay and controlled WebSocket transport produce the same three decisions,
+three source acknowledgements, and exactly these two durable identities:
+
+```text
+at://did:plc:runtime-test/app.bsky.feed.post/1 | cid-1 | spoiler
+at://did:plc:runtime-test/app.bsky.feed.post/3 | cid-3 | spoiler
+```
+
+Both jobs retain `runtime-fixture-v1` and reader timestamp `1000.0`. These are
+synthetic identifiers. The negative and ignored inputs create no label jobs.
+The controlled connection test also verifies endpoint recovery and one invalid
+message: eight received, three accepted, one invalid. Only transport is mocked.
+
+The bounded coordinator replay adds a duplicate sequence-1 event. It naturally
+exits with code 0 after EOF, acknowledges three unique posts, emits the same
+two unique dry-run identities, and leaves zero dead or active jobs. The mixed
+sharded handoff separately processes 12 posts across multiple post shards with
+six positive labels and six negatives; label URI, CID, value, detector version,
+and original acceptance timestamp remain intact. A blocked label write leaves
+its source leased and unacknowledged until durable enqueue completes.
