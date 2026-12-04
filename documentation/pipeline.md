@@ -1,5 +1,51 @@
 # Pipeline
 
+## Supported input
+
+Both the live Jetstream reader and JSON Lines replay accept only new
+`app.bsky.feed.post` records from commit events with a `create` operation.
+The reader places the post's `record.text` in the durable post queue; detector
+workers classify that text.
+
+Updates, deletes, and events for other collections do not become detector
+jobs. Image contents are outside this processing path: a post with an image
+is classified using its record text only.
+
+## Classification rule
+
+The keyword detector matches configured tags literally and case-insensitively
+against the post's record text. Whole-word matching requires that a tag is not
+immediately preceded or followed by a word character: a Unicode letter or
+number, or an underscore. Punctuation within a configured tag is literal.
+
+A match for any configured tag produces a positive decision and enters the
+durable label handoff described below. With no matching tag, the decision is
+negative: the source post job is acknowledged without creating a label job.
+
+Keyword matching is the MVP's classification rule. A positive decision records
+a keyword match; it does not establish whether the text reveals a story
+outcome.
+
+### Examples and contextual limitations
+
+With `tags` set to `["spoiler"]`, these synthetic record texts produce the
+following decisions:
+
+| Record text | Decision | Reason |
+| --- | --- | --- |
+| `SPOILER! An invented character wins.` | Positive | Case-insensitive whole-word match. |
+| `I enjoyed the soundtrack.` | Negative | No configured tag. |
+| `This spoilerish word is harmless.` | Negative | The tag is embedded in a larger word. |
+| `This is a spoiler-free review.` | Positive | The hyphen permits a whole-word match despite the spoiler-free context. |
+| `The rear spoiler improves the car's aerodynamics.` | Positive | The automotive use still matches the tag. |
+| `The imaginary hero is secretly the villain.` | Negative | A story reveal without a configured tag is missed. |
+
+The keyword MVP does not interpret context or negation. Spoiler-free reviews
+and automotive discussions can therefore receive positive decisions even
+without revealing a story outcome. It can also miss reveals that contain no
+configured tag. Contextual false positives and label correction belong to
+[issue #22](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/issues/22).
+
 ## Component ownership
 
 | Component | Responsibility | Durable state |

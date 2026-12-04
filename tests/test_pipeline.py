@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 from io import BytesIO
 import json
+import multiprocessing
 from pathlib import Path
 import sqlite3
 import threading
@@ -82,10 +84,38 @@ def test_post_queue_checkpoints_and_deduplicates(tmp_path: Path) -> None:
     redelivered = queue.claim("worker-b", now=108.0)
     assert redelivered[0].job.job_id == job.job_id
     assert redelivered[0].attempt_count == 2
-    assert queue.acknowledge(job.job_id, "worker-b", outcome="positive", now=109.0)
+    assert queue.acknowledge(
+        job.job_id, "worker-b", outcome="positive", attempt_count=redelivered[0].attempt_count, now=109.0,
+    )
     assert queue.metrics(now=110.0)["available"] == 0
     assert queue.enqueue_and_checkpoint([job], stream_id="test-stream", sequence=1, now=111.0) == 0
     assert queue.metrics(now=112.0)["available"] == 0
+
+
+@pytest.mark.parametrize("replacement_worker", ["old", "new"])
+@pytest.mark.parametrize("operation", ["acknowledge", "retry"])
+def test_stale_claim_cannot_modify_replacement_lease(
+    tmp_path: Path, replacement_worker: str, operation: str,
+) -> None:
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts:
+        job = post_job()
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1, now=100)
+        old = posts.claim("old", now=101, lease_seconds=1)[0]
+        replacement = posts.claim(replacement_worker, now=103, lease_seconds=10)[0]
+        assert replacement.attempt_count == old.attempt_count + 1
+        if operation == "acknowledge":
+            assert not posts.acknowledge(
+                job.job_id, "old", outcome="positive", attempt_count=old.attempt_count, now=104,
+            )
+        else:
+            assert not posts.retry(job.job_id, "old", "stale", attempt_count=old.attempt_count, now=104)
+        assert posts.metrics(now=104)["leased"] == 1
+        assert posts.metrics(now=104)["acknowledged_total"] == 0
+        assert posts.metrics(now=104)["retried_total"] == 0
+        assert posts.acknowledge(
+            job.job_id, replacement_worker, outcome="positive",
+            attempt_count=replacement.attempt_count, now=104,
+        )
 
 
 def test_post_queue_migrates_existing_stream_health_for_source_lag(tmp_path: Path) -> None:
@@ -145,6 +175,44 @@ def test_metrics_adapters_can_open_without_schema_writes(tmp_path: Path) -> None
     assert not label_database.exists()
 
 
+@pytest.mark.parametrize("queue_kind", ["post", "label"])
+@pytest.mark.parametrize("sharded", [False, True])
+def test_queue_close_releases_wal_and_preserves_durable_jobs(
+    tmp_path: Path, queue_kind: str, sharded: bool,
+) -> None:
+    paths = [tmp_path / f"queue-{index}.sqlite3" for index in range(2 if sharded else 1)]
+    if queue_kind == "post":
+        factory = ShardedPostQueue if sharded else PostQueue
+        metric = "ingested_total"
+    else:
+        factory = ShardedLabelQueue if sharded else LabelQueue
+        metric = "enqueued_total"
+    argument = paths if sharded else paths[0]
+    queue = factory(argument)
+    try:
+        if queue_kind == "post":
+            assert queue.enqueue_and_checkpoint([post_job()], stream_id="test-stream", sequence=1) == 1
+        else:
+            assert queue.enqueue(LabelJob.create(
+                post_uri="at://did:plc:test/app.bsky.feed.post/1", post_cid="cid-1",
+                label_value="spoiler", detector_version="close-test-v1",
+            ))
+        members = queue.shards if sharded else [queue]
+        populated = [member for member in members if member.metrics()[metric] == 1]
+        assert len(populated) == 1
+        wal_path = Path(f"{populated[0].database}-wal")
+        assert wal_path.is_file()
+    finally:
+        queue.close()
+    queue.close()
+    assert not wal_path.exists()
+    reopened = factory(argument, migrate=False)
+    try:
+        assert reopened.metrics()[metric] == 1
+    finally:
+        reopened.close()
+
+
 def test_rectification_upgrades_active_shards_before_read_only_metrics(
     tmp_path: Path,
 ) -> None:
@@ -195,10 +263,12 @@ def test_post_database_rectification_migrates_backlog_and_replaces_generation(
             delivery.job.job_id,
             "completed-worker",
             outcome="positive",
+            attempt_count=delivery.attempt_count,
             now=31.0,
         )
     abandoned = legacy.claim("stopped-worker", limit=1, now=32.0)
     assert len(abandoned) == 1
+    legacy.close()
 
     four_shards = rectify_post_shards(legacy_database, 4)
     sharded = ShardedPostQueue(four_shards, migrate=False)
@@ -268,6 +338,7 @@ def test_label_database_rectification_preserves_backlog_and_publication_history(
             now=31.0,
         )
     assert len(legacy.claim("stopped-publisher", limit=1, now=32.0)) == 1
+    legacy.close()
 
     four_shards = rectify_label_shards(legacy_database, 4)
     sharded = ShardedLabelQueue(four_shards, migrate=False)
@@ -284,7 +355,7 @@ def test_label_database_rectification_preserves_backlog_and_publication_history(
     published_ids: set[str] = set()
     remaining_ids: set[str] = set()
     for index, shard in enumerate(sharded.shards):
-        with sqlite3.connect(shard.database) as connection:
+        with closing(sqlite3.connect(shard.database)) as connection:
             published_ids.update(
                 str(row[0]) for row in connection.execute("SELECT job_id FROM published_labels")
             )
@@ -404,10 +475,15 @@ def test_detector_handoff_is_idempotent(tmp_path: Path) -> None:
     assert result == {"claimed": 2, "positive": 1, "negative": 1, "failed": 0}
     assert persisted == {"positive": 1, "negative": 1, "failed": 0}
     assert posts.metrics()["available"] == 0
+    assert posts.metrics()["acknowledged_total"] == 2
+    assert labels.metrics()["enqueued_total"] == 1
 
     claimed = labels.claim("publisher-a", limit=10)
     assert len(claimed) == 1
+    assert claimed[0].job.post_uri == positive.post_uri
     assert claimed[0].job.post_cid == positive.post_cid
+    assert claimed[0].job.label_value == detector.label_value
+    assert claimed[0].job.detector_version == detector.version
     assert claimed[0].job.pipeline_started_at == positive.received_at
     assert {delivery.job.label_value for delivery in claimed} == {"spoiler"}
 
@@ -418,24 +494,341 @@ def test_detector_handoff_is_idempotent(tmp_path: Path) -> None:
         detector_version="different-version",
     )
     assert not labels.enqueue(duplicate)
+    assert claimed[0].job.job_id == duplicate.job_id
+    assert labels.metrics()["enqueued_total"] == 1
 
 
-def test_keyword_detector_matches_labels_without_substring_false_positives() -> None:
-    detector = KeywordSpoilerDetector(["spoiler", "finale"])
+def test_mixed_classifier_failure_retries_then_preserves_dead_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: 101.0)
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        jobs = [post_job(1), post_job(2, "ordinary"), post_job(3, "broken spoiler")]
+        for job in jobs:
+            posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence, now=100)
 
-    positive = detector.detect("The FINALE spoiler is here")
+        class BrokenItemDetector(KeywordSpoilerDetector):
+            def detect(self, text: str):
+                if text.startswith("broken"):
+                    raise RuntimeError("controlled classification failure")
+                return super().detect(text)
 
-    assert positive.is_spoiler is True
-    assert positive.matched_tags == ("spoiler", "finale")
-    assert detector.detect("This spoilerish word is harmless").is_spoiler is False
-    assert detector.detect("No configured label appears here").is_spoiler is False
+        with SpoilerWorkerInterface(
+            posts, labels, "mixed-failure", label_value="spoiler", detector_version="recovery-v1",
+            retry_delay_seconds=0, max_attempts=2,
+        ) as worker:
+            counts = detect_once(worker, BrokenItemDetector(["spoiler"]), batch_size=3)
+            assert counts == {"claimed": 3, "positive": 1, "negative": 1, "failed": 1}
+            assert worker.flush() == {"positive": 1, "negative": 1, "failed": 1}
+            assert posts.metrics()["acknowledged_total"] == 2
+            assert posts.metrics()["retried_total"] == 1
+            assert labels.metrics()["enqueued_total"] == 1
+            assert detect_once(worker, BrokenItemDetector(["spoiler"])) == {
+                "claimed": 1, "positive": 0, "negative": 0, "failed": 1,
+            }
+            assert worker.flush() == {"positive": 1, "negative": 1, "failed": 2}
+        assert posts.metrics()["dead"] == posts.metrics()["dead_lettered_total"] == 1
+        assert posts.claim("after-dead") == []
+        assert posts.metrics()["acknowledged_total"] == 2
+        assert [delivery.job.post_cid for delivery in labels.claim("observer")] == ["cid-1"]
 
 
-def test_detector_function_returns_only_id_and_decision(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure_point", ["enqueue", "acknowledge"])
+def test_failed_handoff_recreates_worker_without_duplicate_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_point: str,
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: 101.0)
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = post_job()
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1, now=100)
+        enqueue, acknowledge = labels.enqueue, posts.acknowledge
+        enqueue_calls: list[str] = []
+        ack_calls = 0
+
+        def fail_enqueue_once(label: LabelJob, *, now: float | None = None) -> bool:
+            enqueue_calls.append(label.job_id)
+            if failure_point == "enqueue" and len(enqueue_calls) == 1:
+                raise RuntimeError("controlled precommit failure")
+            return enqueue(label, now=now)
+
+        def fail_ack_once(*args, **kwargs) -> bool:
+            nonlocal ack_calls
+            ack_calls += 1
+            if failure_point == "acknowledge" and ack_calls == 1:
+                return False
+            return acknowledge(*args, **kwargs)
+
+        monkeypatch.setattr(labels, "enqueue", fail_enqueue_once)
+        monkeypatch.setattr(posts, "acknowledge", fail_ack_once)
+        with SpoilerWorkerInterface(
+            posts, labels, "recreated", label_value="spoiler", detector_version="recovery-v1", retry_delay_seconds=0,
+        ) as worker:
+            assert detect_once(worker, KeywordSpoilerDetector(["spoiler"]))["positive"] == 1
+            assert worker.flush() == {"positive": 0, "negative": 0, "failed": 1}
+        assert posts.metrics()["acknowledged_total"] == 0
+        assert posts.metrics()["retried_total"] == posts.metrics()["available"] == 1
+        assert labels.metrics()["enqueued_total"] == (1 if failure_point == "acknowledge" else 0)
+        # Cursor replay is suppressed; the retry below is detector redelivery.
+        assert posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1) == 0
+        with SpoilerWorkerInterface(
+            posts, labels, "recreated", label_value="spoiler", detector_version="recovery-v2", retry_delay_seconds=0,
+        ) as replacement:
+            assert detect_once(replacement, KeywordSpoilerDetector(["spoiler"]))["claimed"] == 1
+            assert replacement.flush() == {"positive": 1, "negative": 0, "failed": 0}
+        assert len(enqueue_calls) == 2 and enqueue_calls[0] == enqueue_calls[1]
+        assert posts.metrics()["acknowledged_total"] == 1
+        assert posts.metrics()["dead"] == posts.metrics()["available"] == 0
+        deliveries = labels.claim("observer", limit=10)
+        assert len(deliveries) == labels.metrics()["enqueued_total"] == 1
+        assert (deliveries[0].job.post_uri, deliveries[0].job.post_cid, deliveries[0].job.label_value) == (
+            job.post_uri, job.post_cid, "spoiler",
+        )
+        assert deliveries[0].job.pipeline_started_at == job.received_at
+        assert deliveries[0].job.detector_version == (
+            "recovery-v1" if failure_point == "acknowledge" else "recovery-v2"
+        )
+
+
+@pytest.mark.parametrize("operation", ["acknowledge", "retry"])
+def test_expired_claim_cannot_complete_before_reclaim(tmp_path: Path, operation: str) -> None:
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts:
+        job = post_job()
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1, now=100)
+        delivery = posts.claim("expired", now=101, lease_seconds=1)[0]
+        if operation == "acknowledge":
+            assert not posts.acknowledge(
+                job.job_id, "expired", outcome="positive", attempt_count=delivery.attempt_count, now=102,
+            )
+        else:
+            assert not posts.retry(job.job_id, "expired", "late", attempt_count=delivery.attempt_count, now=102)
+        assert posts.claim("replacement", now=102)[0].attempt_count == 2
+        assert posts.metrics(now=102)["acknowledged_total"] == posts.metrics(now=102)["retried_total"] == 0
+
+
+def test_async_old_completion_cannot_modify_same_worker_reclaim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [101.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = post_job()
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1, now=100)
+        writing, release = threading.Event(), threading.Event()
+        enqueue = labels.enqueue
+
+        def blocked_enqueue(label: LabelJob, *, now: float | None = None) -> bool:
+            writing.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("test writer was not released")
+            return enqueue(label, now=now)
+
+        monkeypatch.setattr(labels, "enqueue", blocked_enqueue)
+        with SpoilerWorkerInterface(
+            posts, labels, "same-id", label_value="spoiler", detector_version="recovery-v1", lease_seconds=1,
+        ) as old_worker:
+            item = old_worker.get_items()[0]
+            old_worker.submit_result(item.id, True)
+            try:
+                assert writing.wait(timeout=2)
+                assert posts.metrics()["acknowledged_total"] == labels.metrics()["enqueued_total"] == 0
+                clock[0] = 103
+                replacement = posts.claim("same-id", lease_seconds=10)[0]
+                assert replacement.attempt_count == 2
+            finally:
+                release.set()
+            assert old_worker.flush() == {"positive": 0, "negative": 0, "failed": 1}
+        assert posts.metrics()["leased"] == 1
+        assert posts.metrics()["acknowledged_total"] == posts.metrics()["retried_total"] == 0
+        assert labels.metrics()["enqueued_total"] == 1
+        assert posts.acknowledge(
+            job.job_id, "same-id", outcome="positive", attempt_count=replacement.attempt_count,
+        )
+
+
+def _crash_handoff_worker(post_path: str, label_path: str, barrier, window: str) -> None:
+    # Fresh queues and a spawned process; no live SQLite connection crosses processes.
+    time.time = lambda: 101.0
+
+    class BarrierLabels(LabelQueue):
+        def enqueue(self, job: LabelJob, *, now: float | None = None) -> bool:
+            if window == "before-commit":
+                barrier.send(window)
+                barrier.recv()
+            return super().enqueue(job, now=now)
+
+    class BarrierPosts(PostQueue):
+        def acknowledge(self, *args, **kwargs) -> bool:
+            if window == "after-commit":
+                barrier.send(window)
+                barrier.recv()
+            return super().acknowledge(*args, **kwargs)
+
+    with SpoilerWorkerInterface(
+        BarrierPosts(post_path), BarrierLabels(label_path), "crash-worker",
+        label_value="spoiler", detector_version="crash-v1", lease_seconds=1,
+    ) as worker:
+        detect_once(worker, KeywordSpoilerDetector(["spoiler"]))
+        worker.flush()
+
+
+@pytest.mark.parametrize("window", ["before-commit", "after-commit"])
+def test_abrupt_worker_crash_preserves_one_logical_positive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, window: str,
+) -> None:
+    post_path, label_path = tmp_path / "posts.sqlite3", tmp_path / "labels.sqlite3"
+    with closing(PostQueue(post_path)) as posts, closing(LabelQueue(label_path)) as labels:
+        job = post_job()
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1, now=100)
+        context = multiprocessing.get_context("spawn")
+        parent_barrier, child_barrier = context.Pipe()
+        process = context.Process(
+            target=_crash_handoff_worker,
+            args=(str(post_path), str(label_path), child_barrier, window),
+        )
+        process.start()
+        child_barrier.close()
+        try:
+            assert parent_barrier.poll(10), "worker did not reach the crash window"
+            assert parent_barrier.recv() == window
+            assert posts.metrics(now=101)["leased"] == 1
+            assert posts.metrics(now=101)["acknowledged_total"] == 0
+            assert labels.metrics(now=101)["enqueued_total"] == (1 if window == "after-commit" else 0)
+            process.kill()
+            process.join(timeout=5)
+            assert not process.is_alive() and process.exitcode != 0
+            monkeypatch.setattr(time, "time", lambda: 103.0)
+            with SpoilerWorkerInterface(
+                posts, labels, "crash-worker", label_value="spoiler", detector_version="crash-v2",
+            ) as replacement:
+                assert detect_once(replacement, KeywordSpoilerDetector(["spoiler"]))["positive"] == 1
+                assert replacement.flush() == {"positive": 1, "negative": 0, "failed": 0}
+            assert posts.metrics()["acknowledged_total"] == 1
+            assert posts.metrics()["available"] == posts.metrics()["dead"] == 0
+            deliveries = labels.claim("observer", limit=10)
+            assert len(deliveries) == labels.metrics()["enqueued_total"] == 1
+            assert deliveries[0].job.post_uri == job.post_uri
+            assert deliveries[0].job.post_cid == job.post_cid
+            assert deliveries[0].job.label_value == "spoiler"
+            assert deliveries[0].job.pipeline_started_at == job.received_at
+            assert deliveries[0].job.detector_version == (
+                "crash-v1" if window == "after-commit" else "crash-v2"
+            )
+        finally:
+            if process.is_alive():
+                process.kill()
+            process.join(timeout=5)
+            parent_barrier.close()
+            assert not process.is_alive()
+            process.close()
+
+
+def test_negative_results_complete_without_label_jobs(tmp_path: Path) -> None:
     posts = PostQueue(tmp_path / "posts.sqlite3")
     labels = LabelQueue(tmp_path / "labels.sqlite3")
     detector = KeywordSpoilerDetector(["spoiler"])
-    job = post_job()
+    job = post_job(text="An ordinary observation")
+    posts.enqueue_and_checkpoint([job], stream_id="test-stream", sequence=1)
+    with SpoilerWorkerInterface(
+        posts, labels, "negative-worker",
+        label_value=detector.label_value, detector_version=detector.version,
+    ) as worker:
+        counts = detect_once(worker, detector)
+        persisted = worker.flush()
+
+    assert counts == {"claimed": 1, "positive": 0, "negative": 1, "failed": 0}
+    assert persisted == {"positive": 0, "negative": 1, "failed": 0}
+    metrics = posts.metrics(window_seconds=60)
+    assert metrics["ingested_total"] == 1
+    assert metrics["acknowledged_total"] == 1
+    assert metrics["available"] == 0
+    assert metrics["dead"] == 0
+    assert metrics["detection_rate_per_second"] == 1 / 60
+    assert metrics["label_rate_per_second"] == 0
+    assert labels.metrics()["enqueued_total"] == 0
+    assert labels.claim("negative-observer") == []
+
+
+def test_mixed_classification_across_post_and_label_shards(tmp_path: Path) -> None:
+    posts = ShardedPostQueue(rectify_post_shards(tmp_path / "posts.sqlite3", 3))
+    labels = ShardedLabelQueue(rectify_label_shards(tmp_path / "labels.sqlite3", 2))
+    detector = KeywordSpoilerDetector(["spoiler"], version="sharded-v1")
+    jobs = [
+        post_job(sequence, "SPOILER!" if sequence % 2 else "An ordinary observation")
+        for sequence in range(1, 13)
+    ]
+    for job in jobs:
+        assert posts.enqueue_and_checkpoint(
+            [job], stream_id="test-stream", sequence=job.sequence
+        ) == 1
+    assert all(shard.metrics()["ingested_total"] > 0 for shard in posts.shards)
+
+    totals = {"claimed": 0, "positive": 0, "negative": 0, "failed": 0}
+    for index, shard in enumerate(posts.shards):
+        with SpoilerWorkerInterface(
+            shard, labels, f"sharded-worker-{index}",
+            label_value=detector.label_value, detector_version=detector.version,
+        ) as worker:
+            counts = detect_once(worker, detector, batch_size=len(jobs))
+            assert worker.flush() == {
+                "positive": counts["positive"], "negative": counts["negative"], "failed": 0,
+            }
+        for name, value in counts.items():
+            totals[name] += value
+
+    assert totals == {"claimed": 12, "positive": 6, "negative": 6, "failed": 0}
+    metrics = posts.metrics()
+    assert metrics["ingested_total"] == metrics["acknowledged_total"] == 12
+    assert metrics["available"] == metrics["dead"] == 0
+    assert metrics["detection_rate_per_second"] == pytest.approx(12 / 60)
+    assert metrics["label_rate_per_second"] == pytest.approx(6 / 60)
+    assert labels.metrics()["enqueued_total"] == 6
+    assert labels.metrics()["dead"] == 0
+    assert all(shard.metrics()["enqueued_total"] > 0 for shard in labels.shards)
+    claimed = labels.claim("sharded-observer", limit=12)
+    assert len(claimed) == 6
+    assert {
+        (delivery.job.post_uri, delivery.job.post_cid, delivery.job.label_value)
+        for delivery in claimed
+    } == {
+        (job.post_uri, job.post_cid, "spoiler") for job in jobs if job.sequence % 2
+    }
+    assert all(delivery.job.detector_version == "sharded-v1" for delivery in claimed)
+    assert all(delivery.job.pipeline_started_at == 100.0 for delivery in claimed)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_tags"),
+    [
+        ("SPOILER!", ("spoiler",)),
+        ("(spoiler)", ("spoiler",)),
+        ("The finale is here", ("finale",)),
+        ("The FINALE spoiler is here", ("spoiler", "finale")),
+        ("This spoilerish word is harmless", ()),
+        ("spoiler_2", ()),
+        ("An ordinary observation", ()),
+        ("", ()),
+    ],
+)
+def test_keyword_detector_matches_labels_without_substring_false_positives(
+    text: str, expected_tags: tuple[str, ...]
+) -> None:
+    detector = KeywordSpoilerDetector(["spoiler", "finale"])
+    result = detector.detect(text)
+    assert result.is_spoiler is bool(expected_tags)
+    assert result.matched_tags == expected_tags
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_decision"),
+    [("This contains a spoiler", True), ("An ordinary observation", False)],
+)
+def test_detector_function_returns_only_id_and_decision(
+    tmp_path: Path, text: str, expected_decision: bool
+) -> None:
+    posts = PostQueue(tmp_path / "posts.sqlite3")
+    labels = LabelQueue(tmp_path / "labels.sqlite3")
+    detector = KeywordSpoilerDetector(["spoiler"])
+    job = post_job(text=text)
     posts.enqueue_and_checkpoint([job], stream_id="test-stream", sequence=1)
 
     with SpoilerWorkerInterface(
@@ -450,7 +843,10 @@ def test_detector_function_returns_only_id_and_decision(tmp_path: Path) -> None:
         worker_interface.submit_result(identifier, decision)
 
     assert identifier == item.id
-    assert decision is True
+    assert identifier.job_id == job.job_id
+    assert identifier.post_uri == job.post_uri
+    assert identifier.post_cid == job.post_cid
+    assert decision is expected_decision
 
 
 def test_label_write_does_not_block_classification_worker(
@@ -483,6 +879,9 @@ def test_label_write_does_not_block_classification_worker(
         try:
             assert write_started.wait(timeout=1)
             assert posts.metrics()["leased"] == 1
+            assert posts.metrics()["acknowledged_total"] == 0
+            assert labels.metrics()["enqueued_total"] == 0
+            assert labels.claim("before-commit-observer") == []
         finally:
             allow_write.set()
         assert worker_interface.flush() == {
@@ -493,6 +892,11 @@ def test_label_write_does_not_block_classification_worker(
 
     assert posts.metrics()["available"] == 0
     assert labels.metrics()["available"] == 1
+    assert posts.metrics()["acknowledged_total"] == 1
+    claimed = labels.claim("after-commit-observer")
+    assert len(claimed) == 1
+    assert claimed[0].job.post_uri == job.post_uri
+    assert claimed[0].job.post_cid == job.post_cid
 
 
 class RecordingClient:
@@ -598,9 +1002,11 @@ def test_queue_metrics_report_busy_workers_and_completion_traversal(
         sequence=1,
         now=100.0,
     )
-    assert len(posts.claim("detector-a", now=105.0)) == 1
+    delivery = posts.claim("detector-a", now=105.0)[0]
     assert posts.metrics(window_seconds=60, now=105.0)["busy_workers"] == 1
-    assert posts.acknowledge(post.job_id, "detector-a", outcome="positive", now=108.0)
+    assert posts.acknowledge(
+        post.job_id, "detector-a", outcome="positive", attempt_count=delivery.attempt_count, now=108.0,
+    )
     post_metrics = posts.metrics(window_seconds=60, now=108.0)
 
     labels = LabelQueue(tmp_path / "worker-labels.sqlite3")
