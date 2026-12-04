@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -14,6 +14,7 @@ import threading
 import time
 from typing import Iterator, Sequence
 from uuid import uuid4
+import weakref
 
 from Bluesky_interface.post_fetcher_interface import ClaimedPost, PostQueue
 
@@ -78,8 +79,24 @@ class LabelQueue:
         self.database = Path(database)
         self.database.parent.mkdir(parents=True, exist_ok=True)
         self.busy_timeout = busy_timeout
+        self._wal_anchor_finalizer: weakref.finalize | None = None
         if migrate:
             self._migrate()
+            anchor = sqlite3.connect(
+                self.database, timeout=self.busy_timeout,
+                isolation_level=None, check_same_thread=False,
+            )
+            try:
+                anchor.execute("SELECT singleton FROM label_queue_totals").fetchall()
+            except BaseException:
+                anchor.close()
+                raise
+            self._wal_anchor_finalizer = weakref.finalize(self, anchor.close)
+
+    def close(self) -> None:
+        """Release the idle WAL anchor when this process no longer uses the queue."""
+        if self._wal_anchor_finalizer is not None:
+            self._wal_anchor_finalizer()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -92,6 +109,7 @@ class LabelQueue:
         connection.execute(f"PRAGMA busy_timeout = {int(self.busy_timeout * 1000)}")
         connection.execute("PRAGMA foreign_keys = ON")
         try:
+            connection.execute("PRAGMA synchronous = FULL")
             yield connection
         finally:
             connection.close()
@@ -99,7 +117,6 @@ class LabelQueue:
     def _migrate(self) -> None:
         with self._connect() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = NORMAL")
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS label_jobs (
@@ -402,7 +419,54 @@ class LabelQueue:
         *,
         delay_seconds: float = 5.0,
         max_attempts: int = 5,
+        count_attempt: bool = True,
         now: float | None = None,
+    ) -> bool:
+        """Return a leased job to pending, or dead-letter it at ``max_attempts``.
+
+        ``count_attempt=False`` releases the job without spending its attempt
+        budget. Use it when the failure is not attributable to the job, such as
+        a rate limit or a publisher-wide stop; such releases never dead-letter.
+        """
+        return self._release(
+            job_id,
+            worker_id,
+            error,
+            delay_seconds=delay_seconds,
+            max_attempts=max_attempts if count_attempt else None,
+            count_attempt=count_attempt,
+            now=now,
+        )
+
+    def dead_letter(
+        self,
+        job_id: str,
+        worker_id: str,
+        error: str,
+        *,
+        now: float | None = None,
+    ) -> bool:
+        """Immediately mark a leased job dead after a permanent failure."""
+        return self._release(
+            job_id,
+            worker_id,
+            error,
+            delay_seconds=0.0,
+            max_attempts=0,
+            count_attempt=True,
+            now=now,
+        )
+
+    def _release(
+        self,
+        job_id: str,
+        worker_id: str,
+        error: str,
+        *,
+        delay_seconds: float,
+        max_attempts: int | None,
+        count_attempt: bool,
+        now: float | None,
     ) -> bool:
         timestamp = time.time() if now is None else now
         with self._connect() as connection:
@@ -418,17 +482,22 @@ class LabelQueue:
                 if row is None:
                     connection.rollback()
                     return False
-                dead = int(row["attempt_count"]) >= max_attempts
+                dead = max_attempts is not None and int(row["attempt_count"]) >= max_attempts
+                # claim() charged one attempt; refund it when the failure is
+                # not attributable to this job.
+                refund = 0 if count_attempt else 1
                 connection.execute(
                     """
                     UPDATE label_jobs SET status = ?, available_at = ?,
-                        lease_until = NULL, leased_by = NULL, last_error = ?
+                        lease_until = NULL, leased_by = NULL, last_error = ?,
+                        attempt_count = MAX(0, attempt_count - ?)
                     WHERE job_id = ?
                     """,
                     (
                         "dead" if dead else "pending",
                         timestamp if dead else timestamp + delay_seconds,
                         error[:2000],
+                        refund,
                         job_id,
                     ),
                 )
@@ -619,7 +688,7 @@ def rectify_label_shards(database: str | Path, shard_count: int) -> list[Path]:
         and not base.exists()
     ):
         for path in active_paths:
-            LabelQueue(path)
+            LabelQueue(path).close()
         active_parent = active_paths[0].parent
         for candidate in root.iterdir():
             if candidate.is_dir() and candidate != active_parent:
@@ -635,7 +704,7 @@ def rectify_label_shards(database: str | Path, shard_count: int) -> list[Path]:
         building / f"shard-{index:03d}.sqlite3" for index in range(shard_count)
     ]
     for path in building_paths:
-        LabelQueue(path)
+        LabelQueue(path).close()
 
     target_connections: list[sqlite3.Connection] = []
     totals = {"enqueued": 0, "published": 0, "retried": 0, "dead_lettered": 0}
@@ -656,7 +725,7 @@ def rectify_label_shards(database: str | Path, shard_count: int) -> list[Path]:
             target_connections.append(connection)
 
         for source_path in sources:
-            with sqlite3.connect(source_path) as source:
+            with closing(sqlite3.connect(source_path)) as source, source:
                 source.row_factory = sqlite3.Row
                 source.execute("BEGIN IMMEDIATE")
                 source_job_columns = {
@@ -826,6 +895,11 @@ class ShardedLabelQueue:
             raise ValueError("at least one label database shard is required")
         self.shards = [LabelQueue(path, migrate=migrate) for path in databases]
 
+    def close(self) -> None:
+        """Release every shard's process-local WAL anchor."""
+        for shard in self.shards:
+            shard.close()
+
     def _shard_for_job_id(self, job_id: str) -> LabelQueue:
         return self.shards[int(job_id[:16], 16) % len(self.shards)]
 
@@ -871,6 +945,7 @@ class ShardedLabelQueue:
         *,
         delay_seconds: float = 5.0,
         max_attempts: int = 5,
+        count_attempt: bool = True,
         now: float | None = None,
     ) -> bool:
         return self._shard_for_job_id(job_id).retry(
@@ -879,7 +954,20 @@ class ShardedLabelQueue:
             error,
             delay_seconds=delay_seconds,
             max_attempts=max_attempts,
+            count_attempt=count_attempt,
             now=now,
+        )
+
+    def dead_letter(
+        self,
+        job_id: str,
+        worker_id: str,
+        error: str,
+        *,
+        now: float | None = None,
+    ) -> bool:
+        return self._shard_for_job_id(job_id).dead_letter(
+            job_id, worker_id, error, now=now
         )
 
     def metrics(
@@ -1097,6 +1185,7 @@ class SpoilerWorkerInterface:
             completion.delivery.job.job_id,
             self.worker_id,
             error,
+            attempt_count=completion.delivery.attempt_count,
             delay_seconds=self.retry_delay_seconds,
             max_attempts=self.max_attempts,
         )
@@ -1122,6 +1211,7 @@ class SpoilerWorkerInterface:
             completion.delivery.job.job_id,
             self.worker_id,
             outcome=outcome,
+            attempt_count=completion.delivery.attempt_count,
         )
         if not acknowledged:
             raise RuntimeError("post lease was lost before acknowledgement")

@@ -32,6 +32,74 @@ Changing a shard count triggers startup rectification. Stop all processes and
 allow the coordinator to complete this operation; do not edit shard manifests
 or move individual SQLite files manually.
 
+### Spoiler tags
+
+The default detector rules are in `config/spoiler_tags.json`:
+
+```json
+{
+  "tags": ["spoiler"],
+  "label_value": "spoiler",
+  "version": "keyword-v1"
+}
+```
+
+| Field | Purpose | Default if omitted |
+| --- | --- | --- |
+| `tags` | Array of strings to match using the [classification rule](pipeline.md#classification-rule). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array produces no positives. | Required |
+| `label_value` | Label value stored on every positive label job, independent of the matching tag. | `spoiler` |
+| `version` | Detector version stored on positive label jobs. Set it explicitly to identify the configured rules. | `keyword-v1` |
+
+To use a separate tag file, save it as `config/custom_spoiler_tags.json` and
+copy `config/pipeline.json` to `pipeline-custom.json`. Retain the other settings
+and change these properties in the copy:
+
+| Pipeline property | Value |
+| --- | --- |
+| `detectors.tag_config` | `config/custom_spoiler_tags.json` |
+| `metrics.tag_config` | `config/custom_spoiler_tags.json` (when metrics are enabled) |
+
+Point both properties at the same file when metrics are enabled. Run from the
+repository root and select the custom pipeline configuration:
+
+```shell
+python coordinator.py --config pipeline-custom.json
+```
+
+Relative tag-file paths in the pipeline configuration resolve from the
+repository root, even when the pipeline file is elsewhere. Absolute tag-file
+paths are also supported.
+
+The dashboard's tags, label value, and detector version are configuration-file
+values. Metrics converts tags to strings without trimming, removing blanks, or
+deduplicating them. If `version` is omitted, metrics displays `unknown`, while
+the detector defaults to `keyword-v1`; both default `label_value` to `spoiler`.
+Detector rules are loaded once at worker startup. The gateway re-reads the
+file on each snapshot refresh, normally about every 0.5 seconds, and the browser
+polls once per second. A failed refresh retains the last good snapshot. Thus
+the dashboard values cannot confirm the rules already loaded by a worker.
+
+### Applying rule changes and recording configuration
+
+Workers load rules at startup. Apply rule changes with a coordinator restart:
+
+1. Stop the coordinator with `Ctrl-C` and wait for it and all child processes
+   to exit.
+2. Edit the tag file selected by `detectors.tag_config`. If metrics are enabled,
+   keep `metrics.tag_config` pointing at the same file.
+3. Record the selected pipeline and tag-file paths and the normalized detector
+   configuration for verification: the ordered `tags` after trimming, dropping
+   blanks, and removing exact duplicates, plus the effective `label_value` and
+   `version`, including defaults described above. Retain this record with the
+   verification results.
+4. Start the coordinator again with the same pipeline configuration. For the
+   custom configuration above, use
+   `python coordinator.py --config pipeline-custom.json`.
+
+Keep the tag file unchanged from recording its configuration through the end
+of verification so every worker loads the same rules. Hot reload and scheduled
+rule changes are separate work; a dashboard refresh does not reload workers.
+
 ## Dashboard and health
 
 The coordinator serves the dashboard and JSON metrics from the same loopback
@@ -59,3 +127,128 @@ mistaking it for front-to-back latency.
 
 Use `Ctrl-C` for coordinated shutdown. A finite replay exits automatically
 after the reader reaches EOF and both queues drain.
+
+## Live label publishing
+
+Publishers run in dry-run mode by default (`publishers.dry_run: true`): they
+print each label and acknowledge it without contacting Bluesky. Setting
+`dry_run` to `false` publishes through an [Ozone](https://atproto.com/guides/using-ozone)
+labeler. The hosted labeler itself (account, service DID, signing key,
+`spoiler` definition) is described in [MVP spoiler label](spoiler-label.md).
+
+### How a label is published
+
+Each publisher logs in to the **labeler bot account's PDS** with
+`com.atproto.server.createSession` and sends
+`tools.ozone.moderation.emitEvent` to that PDS with the header
+`atproto-proxy: <labeler_did>#atproto_labeler`, so the PDS forwards the call
+to Ozone with a service-auth token ([XRPC service proxying](https://atproto.com/specs/xrpc)).
+The bot account must be an Ozone team member with the **moderator** role;
+Ozone rejects label events from triage members. The event is a
+`modEventLabel` with `createLabelVals: ["spoiler"]` on a
+`com.atproto.repo.strongRef` subject (post URI and CID), and `externalId`
+is the deterministic label job ID.
+
+### Configuration
+
+Add a `live` block under `publishers` and set `dry_run` to `false`. Only
+non-secret values belong in this file:
+
+```json
+"publishers": {
+  "workers": 1,
+  "dry_run": false,
+  "lease_seconds": 60,
+  "max_attempts": 8,
+  "retry_base_seconds": 5,
+  "retry_max_seconds": 300,
+  "live": {
+    "pds_url": "https://<labeler-account-pds>",
+    "labeler_did": "did:plc:<ozone-service-did>",
+    "service_id": "atproto_labeler",
+    "request_timeout_seconds": 10,
+    "batch_size": 1,
+    "max_workers": 1,
+    "login_min_interval_seconds": 60,
+    "mod_tool_name": "bluesky-spoiler-detection"
+  }
+}
+```
+
+Credentials come only from the environment of the coordinator process and
+are inherited by publishers. Never put them in configuration files, command
+lines, or logs. Use an [app password](https://atproto.com/specs/xrpc), not
+the account password:
+
+| Variable | Value |
+| --- | --- |
+| `SPOILER_LABELER_IDENTIFIER` | Handle or DID of the labeler bot account |
+| `SPOILER_LABELER_APP_PASSWORD` | App password of that account |
+
+Before starting any process, the coordinator rejects:
+
+- a missing `live` block, a placeholder or non-`did:plc`/`did:web` labeler DID,
+  or a PDS URL that is not `https://`;
+- a label value in `config/spoiler_tags.json` that does not match `^[a-z-]+$`
+  or exceeds 128 bytes;
+- more publishers than `live.max_workers` (default 1). Every publisher logs in
+  separately and `createSession` is rate-limited per account, so live mode
+  uses a small pool. Because each label shard needs a publisher, also lower
+  `databases.label_shards`; startup rectification moves the backlog;
+- `live.batch_size` x worst-case publish time not shorter than
+  `lease_seconds`. One publish can take up to four requests (emit, refresh,
+  re-login, resend), each bounded by `request_timeout_seconds`. With the
+  defaults, 1 x 4 x 10 s = 40 s fits a 60 s lease;
+- missing credential variables (only their names are printed).
+
+### Failure handling
+
+Errors are matched by the XRPC `error` name first and the HTTP status second;
+message text is never used for classification.
+
+| Response | Queue effect |
+| --- | --- |
+| 2xx | Acknowledge |
+| `DuplicateExternalId` | Already published by an earlier attempt whose response was lost: acknowledge |
+| `ExpiredToken` | Refresh the session once and resend |
+| 429 | Defer the batch after `Retry-After` (capped at `retry_max_seconds`) **without** spending attempts; the worker pauses |
+| Timeout, connection error, 500/502/503/504 | Retry with exponential backoff from `retry_base_seconds` to `retry_max_seconds`; dead-letter after `max_attempts` |
+| `SubjectHasAction`, 501, other 4xx | Dead-letter immediately; the reason is stored in `last_error` |
+| 401, 403, 404, rejected login | Publisher halt, exit code 78 |
+| 429 on `createSession` | Publisher halt, exit code 79 |
+
+A halted publisher releases its claimed jobs without spending attempts. The
+coordinator stops **only** the publisher group and does not restart it, so a
+credential problem cannot loop logins. The reader and detectors keep running
+and positive results accumulate durably in the label queue. The dashboard
+shows a **Label publishing is stopped** banner with the component, exit code,
+and reason, and the publisher's stderr contains the redacted service error.
+Fix the configuration, then restart the coordinator to resume publishing the
+backlog. A finite replay in this state exits with the halt code once detection
+has drained.
+
+Logins are additionally spaced by `live.login_min_interval_seconds`: if a
+session must be re-established sooner, the job is retried after the interval
+instead of calling `createSession` again.
+
+### Idempotency
+
+The label job ID is `sha256(post URI, CID, label value)`. It routes the job to
+its shard, deduplicates the label queue, is recorded in published-label
+history after acknowledgement, and is sent as Ozone's `externalId`. Ozone
+rejects a second label event with the same `externalId` for the same subject
+with `DuplicateExternalId`, which the publisher treats as success.
+
+Ozone stores labels with an upsert on `(src, uri, cid, val)`. If an identical
+label is ever re-emitted (for example through the Ozone UI, or by a racing
+request that bypassed the `externalId` check), there is still a single label,
+but it receives a **new id, `cts` timestamp, and signature** and is
+re-broadcast to subscribers. This behaviour comes from Ozone's implementation
+rather than a protocol guarantee; see the
+[label specification](https://atproto.com/specs/label) for how `cts`
+resolves conflicting labels.
+
+Within this pipeline the lease guard prevents that race: a publisher defers,
+rather than sends, any claimed job whose worst-case publish time would
+outlive its lease, because an expired lease lets another publisher claim and
+send the same job.
