@@ -1,3 +1,4 @@
+
 """Browser-level coverage for the complete local pipeline and dashboard."""
 
 from __future__ import annotations
@@ -208,6 +209,56 @@ def test_coordinator_renders_processed_event_in_local_dashboard(
         expect(page.locator("#detector-db-wait")).not_to_have_text(
             "No recent claims"
         )
+
+        performance_tab = page.get_by_role("tab", name="Performance")
+        spoilers_tab = page.get_by_role("tab", name="Stats for Nerds")
+        performance_panel = page.locator("#performance-panel")
+        spoilers_panel = page.locator("#spoilers-panel")
+        spoiler_messages = page.locator("#spoiler-list li p")
+
+        expect(performance_tab).to_have_attribute("aria-selected", "true")
+        expect(performance_panel).to_be_visible()
+        expect(spoilers_panel).to_be_hidden()
+
+        spoilers_tab.click()
+        expect(spoilers_tab).to_have_attribute("aria-selected", "true")
+        expect(performance_panel).to_be_hidden()
+        expect(spoilers_panel).to_be_visible()
+        expect(page.get_by_role("heading", name="Stats for Nerds")).to_be_visible()
+        expect(spoiler_messages).to_have_count(1, timeout=15_000)
+        expect(spoiler_messages.first).to_have_text(
+            "A finale spoiler used by the E2E test"
+        )
+        expect(page.locator("#spoiler-empty")).to_be_hidden()
+
+        event["seq"] = 2
+        event["time_us"] = time.time_ns() // 1_000
+        event["commit"]["rkey"] = "dashboard-test-second"
+        event["commit"]["cid"] = "bafy-e2e-second"
+        event["commit"]["record"]["text"] = "A second finale spoiler"
+
+        writer.write(json.dumps(event) + "\n")
+        writer.flush()
+
+        expect(spoiler_messages).to_have_count(2, timeout=15_000)
+        expect(spoiler_messages.nth(0)).to_have_text(
+            "A second finale spoiler"
+        )
+        expect(spoiler_messages.nth(1)).to_have_text(
+            "A finale spoiler used by the E2E test"
+        )
+
+        spoilers_tab.focus()
+        spoilers_tab.press("ArrowLeft")
+        expect(performance_tab).to_be_focused()
+        expect(performance_tab).to_have_attribute("aria-selected", "true")
+        expect(performance_panel).to_be_visible()
+        expect(spoilers_panel).to_be_hidden()
+
+        expect(
+            page.locator("#totals div").filter(has_text="Published").locator("dd")
+        ).to_have_text("2", timeout=15_000)
+
         shard_manifest = json.loads(
             (tmp_path / "posts.sqlite3.shards.json").read_text(encoding="utf-8")
         )

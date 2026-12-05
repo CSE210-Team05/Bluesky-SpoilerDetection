@@ -222,8 +222,9 @@ classification from the AT Protocol labeling service that publishes labels.
 ### Label Queue
 
 The label queue contains only posts classified as spoilers. Each job includes,
-at minimum, the post's AT URI, its CID, and the spoiler label value. It buffers
-publisher outages or rate limits without blocking ingestion or detection.
+at minimum, the post's AT URI, its CID, and the spoiler label value. Original
+post text is retained for recent spoiler history. The queue buffers publisher
+outages or rate limits without blocking ingestion or detection.
 
 The implementation uses a configurable set of local SQLite shards owned by the
 spoiler interface. The interface owns their schemas, migrations, deterministic
@@ -234,9 +235,16 @@ hash of the deterministic label job ID.
 Before workers start, the coordinator rectifies this queue to
 `databases.label_shards` using the same generation-and-manifest process as the
 post queue. Rectification redistributes active and dead jobs, resets abandoned
-leases, and preserves aggregate metrics and `published_labels` idempotency
-history. The old database or generation is deleted only after the new manifest
-becomes authoritative.
+leases, and preserves aggregate metrics, recent spoiler history, and
+`published_labels` idempotency history. The old database or generation is
+deleted only after the new manifest becomes authoritative.
+
+The spoiler interface retains a bounded history of the 50 most recently
+acknowledged spoiler messages per shard. The sharded interface combines these
+records and returns the latest 50 messages across all shards through
+`recent_spoilers()`. History retention does not affect publication idempotency.
+The metrics gateway exposes this history through the read-only snapshot for
+the dashboard's Stats for Nerds tab.
 
 The two queue databases intentionally have separate owners. A detector cannot
 atomically commit across both databases, so a positive result is handed off in
