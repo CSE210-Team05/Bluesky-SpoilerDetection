@@ -59,10 +59,18 @@ This exercise used a real service response with a locally simulated response
 loss and an immediate retry. It did not restart the worker or observe the label
 subscription stream; it does not establish those behaviors.
 
+## Publisher-process restart on 2026-12-05
+
+A fresh temporary label queue held a job for a [controlled test post](https://bsky.app/profile/raulrazo.bsky.social/post/3n3xh3pccl22q). A separate publisher process used the integrated client to send the label to the real Ozone service. A test transport deliberately terminated that process after it received HTTP 200 and before the queue could acknowledge the job. The queue then reported `leased=1`, `published_total=0`, and `dead_lettered_total=0`.
+
+After the lease expired, the test started the normal `label_publisher.publisher` worker in a new process using the same temporary database. That worker claimed and acknowledged the job; the queue reported `available=0`, `leased=0`, `published_total=1`, and `dead_lettered_total=0`. Public label queries before and after the restarted worker ran returned one matching active label with the same creation timestamp and signature digest. An independent query afterward confirmed the expected source DID, post URI, CID, and `spoiler` value.
+
+The first process was stopped at a test-injected point; the replacement was the normal publisher worker. The replacement worker did not report the underlying Ozone response code, and the test did not inspect the subscription stream. The unchanged public record is evidence of the observed result, not proof about every possible crash or concurrent delivery.
+
 ## Scope and remaining checks
 
 The replay exercised the reader, detector, queues, publisher worker, integrated
 PDS-proxied client, and Ozone. The input was a file, so this test did not
-exercise live Jetstream ingestion. Queue worker restart and removing an
-incorrect label remain separate checks for issue #5. The subscriber display was confirmed by the
+exercise live Jetstream ingestion. Removing an incorrect label remains a
+separate check for issue #5. The subscriber display was confirmed by the
 operator; the public query above verifies the service label fields separately.
