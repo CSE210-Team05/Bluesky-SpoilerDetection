@@ -40,10 +40,29 @@ This was a direct repeat request. It did not simulate an actual lost network
 response, a queue worker restart, or prove that no event was broadcast on the
 subscription stream.
 
+## Lost-response retry on 2026-12-05
+
+A fresh temporary label queue held one job for a separate [controlled test
+post](https://bsky.app/profile/raulrazo.bsky.social/post/3n3xgm7ci522q). The
+integrated publisher sent the request to the real Ozone service. After Ozone
+returned HTTP 200, a test transport discarded that response and reported a
+simulated transport failure to the client. The publisher left the job available
+for retry: `available=1`, `published_total=0`, and `retried_total=1`.
+
+The next `process_once` call used the same job and client. Ozone returned HTTP
+400 `DuplicateExternalId`; the publisher treated it as success and
+acknowledged the job: `available=0`, `published_total=1`, and
+`retried_total=1`. A public `com.atproto.label.queryLabels` request returned
+one `spoiler` label for the expected post URI, CID, and labeler DID.
+
+This exercise used a real service response with a locally simulated response
+loss and an immediate retry. It did not restart the worker or observe the label
+subscription stream; it does not establish those behaviors.
+
 ## Scope and remaining checks
 
 The replay exercised the reader, detector, queues, publisher worker, integrated
 PDS-proxied client, and Ozone. The input was a file, so this test did not
-exercise live Jetstream ingestion. Recovery after a lost response, queue worker
-restart, and removing an incorrect label remain separate checks for issue #5. The subscriber display was confirmed by the
+exercise live Jetstream ingestion. Queue worker restart and removing an
+incorrect label remain separate checks for issue #5. The subscriber display was confirmed by the
 operator; the public query above verifies the service label fields separately.
