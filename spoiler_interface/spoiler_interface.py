@@ -28,6 +28,7 @@ class LabelJob:
     detected_at: float
     detector_version: str
     pipeline_started_at: float
+    text: str | None = None
 
     @classmethod
     def create(
@@ -39,6 +40,7 @@ class LabelJob:
         detector_version: str,
         detected_at: float | None = None,
         pipeline_started_at: float | None = None,
+        text: str | None = None,
     ) -> "LabelJob":
         identity = f"{post_uri}\0{post_cid}\0{label_value}".encode()
         detection_timestamp = time.time() if detected_at is None else detected_at
@@ -54,6 +56,7 @@ class LabelJob:
                 if pipeline_started_at is None
                 else pipeline_started_at
             ),
+            text=text,
         )
 
 
@@ -67,6 +70,7 @@ class ClaimedLabel:
 class LabelQueue:
     """SQLite-backed competing-consumer queue for CID-scoped labels."""
 
+    RECENT_SPOILER_LIMIT = 50
     _METRIC_COLUMNS = {"enqueued", "published", "retried", "dead_lettered"}
 
     def __init__(
@@ -127,6 +131,7 @@ class LabelQueue:
                     detected_at REAL NOT NULL,
                     detector_version TEXT NOT NULL,
                     pipeline_started_at REAL NOT NULL,
+                    text TEXT,
                     enqueued_at REAL NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending'
                         CHECK (status IN ('pending', 'leased', 'dead')),
@@ -152,6 +157,18 @@ class LabelQueue:
                     published_at REAL NOT NULL,
                     UNIQUE(post_uri, post_cid, label_value)
                 );
+
+                CREATE TABLE IF NOT EXISTS recent_spoilers (
+                    job_id TEXT PRIMARY KEY,
+                    post_uri TEXT NOT NULL,
+                    post_cid TEXT NOT NULL,
+                    label_value TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    published_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS recent_spoilers_order
+                    ON recent_spoilers(published_at DESC, job_id DESC);
 
                 CREATE TABLE IF NOT EXISTS label_queue_totals (
                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -190,6 +207,10 @@ class LabelQueue:
                     "UPDATE label_jobs SET pipeline_started_at = detected_at "
                     "WHERE pipeline_started_at IS NULL"
                 )
+
+            if "text" not in job_columns:
+                connection.execute("ALTER TABLE label_jobs ADD COLUMN text TEXT")
+
             metric_columns = {
                 str(row["name"])
                 for row in connection.execute("PRAGMA table_info(label_metric_buckets)")
@@ -240,9 +261,9 @@ class LabelQueue:
                     """
                     INSERT OR IGNORE INTO label_jobs(
                         job_id, post_uri, post_cid, label_value, detected_at,
-                        detector_version, pipeline_started_at, enqueued_at,
+                        detector_version, pipeline_started_at, text, enqueued_at,
                         available_at
-                    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     WHERE NOT EXISTS (
                         SELECT 1 FROM published_labels WHERE job_id = ?
                     )
@@ -255,6 +276,7 @@ class LabelQueue:
                         job.detected_at,
                         job.detector_version,
                         job.pipeline_started_at,
+                        job.text,
                         timestamp,
                         timestamp,
                         job.job_id,
@@ -359,7 +381,7 @@ class LabelQueue:
                 row = connection.execute(
                     """
                     SELECT job_id, post_uri, post_cid, label_value,
-                           pipeline_started_at
+                           pipeline_started_at, text
                     FROM label_jobs
                     WHERE job_id = ? AND status = 'leased' AND leased_by = ?
                     """,
@@ -381,6 +403,17 @@ class LabelQueue:
                             timestamp,
                         ),
                     )
+                    if row["text"] is not None:
+                        connection.execute(
+                            """
+                            INSERT OR IGNORE INTO recent_spoilers(
+                                job_id, post_uri, post_cid, label_value, text, published_at
+                            ) VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (row["job_id"], row["post_uri"], row["post_cid"],
+                             row["label_value"], row["text"], timestamp),
+                        )
+                        self._trim_recent_spoilers(connection)
                     connection.execute("DELETE FROM label_jobs WHERE job_id = ?", (job_id,))
                     connection.execute(
                         "UPDATE label_queue_totals SET published = published + 1 WHERE singleton = 1"
@@ -549,6 +582,27 @@ class LabelQueue:
             "dead_lettered_total": int(totals["dead_lettered"]),
         }
 
+    @classmethod
+    def _trim_recent_spoilers(cls, connection: sqlite3.Connection) -> None:
+        connection.execute(
+            """
+            DELETE FROM recent_spoilers WHERE job_id IN (
+                SELECT job_id FROM recent_spoilers
+                ORDER BY published_at DESC, job_id DESC LIMIT -1 OFFSET ?
+            )
+            """,
+            (cls.RECENT_SPOILER_LIMIT,),
+        )
+
+    def recent_spoilers(self) -> list[dict[str, str | float]]:
+        """Return recent successfully published spoilers, newest first."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM recent_spoilers ORDER BY published_at DESC, job_id DESC LIMIT ?",
+                (self.RECENT_SPOILER_LIMIT,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     @staticmethod
     def _row_to_job(row: sqlite3.Row) -> LabelJob:
         return LabelJob(
@@ -559,6 +613,7 @@ class LabelQueue:
             detected_at=float(row["detected_at"]),
             detector_version=row["detector_version"],
             pipeline_started_at=float(row["pipeline_started_at"]),
+            text=row["text"],
         )
 
 
@@ -689,10 +744,10 @@ def rectify_label_shards(database: str | Path, shard_count: int) -> list[Path]:
                         """
                         INSERT OR IGNORE INTO label_jobs(
                             job_id, post_uri, post_cid, label_value, detected_at,
-                            detector_version, pipeline_started_at, enqueued_at,
+                            detector_version, pipeline_started_at, text, enqueued_at,
                             status, available_at, lease_until, leased_by,
                             attempt_count, last_error
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             row["job_id"], row["post_uri"], row["post_cid"],
@@ -703,6 +758,7 @@ def rectify_label_shards(database: str | Path, shard_count: int) -> list[Path]:
                                 if "pipeline_started_at" in source_job_columns
                                 else row["detected_at"]
                             ),
+                            row["text"] if "text" in source_job_columns else None,
                             row["enqueued_at"], status,
                             min(float(row["available_at"]), time.time())
                             if row["status"] == "leased" else row["available_at"],
@@ -730,6 +786,21 @@ def rectify_label_shards(database: str | Path, shard_count: int) -> list[Path]:
                         ),
                     )
                     published_jobs[shard_index] += 1
+
+                if source.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recent_spoilers'"
+                ).fetchone():
+                    for row in source.execute("SELECT * FROM recent_spoilers"):
+                        shard_index = int(str(row["job_id"])[:16], 16) % shard_count
+                        target_connections[shard_index].execute(
+                            """
+                            INSERT OR IGNORE INTO recent_spoilers(
+                                job_id, post_uri, post_cid, label_value, text, published_at
+                            ) VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (row["job_id"], row["post_uri"], row["post_cid"],
+                             row["label_value"], row["text"], row["published_at"]),
+                        )
 
                 row = source.execute(
                     "SELECT * FROM label_queue_totals WHERE singleton = 1"
@@ -796,6 +867,7 @@ def rectify_label_shards(database: str | Path, shard_count: int) -> list[Path]:
                 (bucket, *(values[name] for name in metric_names)),
             )
         for connection in target_connections:
+            LabelQueue._trim_recent_spoilers(connection)
             connection.commit()
             connection.close()
         target_connections.clear()
@@ -903,6 +975,15 @@ class ShardedLabelQueue:
             max_attempts=max_attempts,
             now=now,
         )
+
+    def recent_spoilers(self) -> list[dict[str, str | float]]:
+        """Merge recent publication history across all label shards."""
+        rows = [row for shard in self.shards for row in shard.recent_spoilers()]
+        return sorted(
+            rows,
+            key=lambda row: (float(row["published_at"]), str(row["job_id"])),
+            reverse=True,
+        )[:LabelQueue.RECENT_SPOILER_LIMIT]
 
     def metrics(
         self,
@@ -1139,6 +1220,7 @@ class SpoilerWorkerInterface:
                     detector_version=self.detector_version,
                     detected_at=completion.detected_at,
                     pipeline_started_at=completion.delivery.job.received_at,
+                    text=completion.delivery.job.text,
                 )
             )
         acknowledged = self.post_queue.acknowledge(

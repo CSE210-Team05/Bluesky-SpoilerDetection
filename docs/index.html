@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Live performance dashboard for the Bluesky spoiler detection pipeline">
     <title>Pipeline Performance</title>
-    <link rel="stylesheet" href="styles.css?v=2">
-    <script src="app.js?v=11" defer></script>
+    <link rel="stylesheet" href="styles.css?v=3">
+    <script src="app.js?v=12" defer></script>
   </head>
   <body>
     <header class="app-bar">
@@ -29,239 +29,266 @@
       <nav class="breadcrumb" aria-label="Breadcrumb">
         <span>Bluesky moderation</span>
         <span aria-hidden="true">/</span>
-        <strong>Performance</strong>
+        <strong id="current-view">Performance</strong>
       </nav>
 
-      <section class="page-heading" aria-labelledby="page-title">
-        <div>
-          <h1 id="page-title">Pipeline performance</h1>
-          <p>Live health and throughput from ingestion to published label.</p>
-        </div>
-        <div class="window-control">
-          <span class="live-pulse" aria-hidden="true"></span>
-          <span id="window">Live window</span>
-        </div>
-      </section>
+      <div class="dashboard-tabs" role="tablist" aria-label="Dashboard views">
+        <button id="performance-tab" role="tab" aria-selected="true" aria-controls="performance-panel" type="button">Performance</button>
+        <button id="spoilers-tab" role="tab" aria-selected="false" aria-controls="spoilers-panel" tabindex="-1" type="button">Stats for Nerds</button>
+      </div>
 
-      <section class="overview-panel" aria-labelledby="health-title">
-        <div class="health-summary">
-          <div class="health-ring" id="health-ring" aria-hidden="true">
-            <svg viewBox="0 0 120 120" role="presentation">
-              <circle class="ring-track" cx="60" cy="60" r="52"></circle>
-              <circle class="ring-value" cx="60" cy="60" r="52"></circle>
-            </svg>
-            <span class="health-ring-label" id="health-ring-label">--</span>
-          </div>
+      <div id="performance-panel" role="tabpanel" aria-labelledby="performance-tab" tabindex="0">
+        <section class="page-heading" aria-labelledby="page-title">
           <div>
-            <p class="overline">Current health</p>
-            <h2 id="health-title">Waiting for telemetry</h2>
-            <p id="health-description">Connecting to the live metrics gateway.</p>
+            <h1 id="page-title">Pipeline performance</h1>
+            <p>Live health and throughput from ingestion to published label.</p>
           </div>
-        </div>
-        <dl class="health-facts">
-          <div>
-            <dt>Source lag</dt>
-            <dd id="source-lag">--</dd>
+          <div class="window-control">
+            <span class="live-pulse" aria-hidden="true"></span>
+            <span id="window">Live window</span>
           </div>
-          <div>
-            <dt>Queue depth</dt>
-            <dd id="total-depth">--</dd>
-          </div>
-          <div>
-            <dt>Events received</dt>
-            <dd id="events-received">--</dd>
-          </div>
-          <div>
-            <dt>Reconnects</dt>
-            <dd id="reconnects">--</dd>
-          </div>
-        </dl>
-      </section>
+        </section>
 
-      <section class="metric-grid" aria-label="Pipeline rates">
-        <article class="metric-card">
-          <div class="metric-heading">
+        <section class="overview-panel" aria-labelledby="health-title">
+          <div class="health-summary">
+            <div class="health-ring" id="health-ring" aria-hidden="true">
+              <svg viewBox="0 0 120 120" role="presentation">
+                <circle class="ring-track" cx="60" cy="60" r="52"></circle>
+                <circle class="ring-value" cx="60" cy="60" r="52"></circle>
+              </svg>
+              <span class="health-ring-label" id="health-ring-label">--</span>
+            </div>
             <div>
-              <span class="stage-dot stage-ingest"></span>
-              <h2>Ingestion</h2>
+              <p class="overline">Current health</p>
+              <h2 id="health-title">Waiting for telemetry</h2>
+              <p id="health-description">Connecting to the live metrics gateway.</p>
             </div>
-            <span>Reader</span>
           </div>
-          <div class="metric-value"><strong id="ingestion-rate">--</strong><span>/ sec</span></div>
-          <p>Posts accepted from Jetstream</p>
-          <svg class="sparkline" id="ingestion-sparkline" viewBox="0 0 240 54" preserveAspectRatio="none" aria-label="Recent ingestion rate"></svg>
-        </article>
-
-        <article class="metric-card">
-          <div class="metric-heading">
+          <dl class="health-facts">
             <div>
-              <span class="stage-dot stage-detect"></span>
-              <h2>Detector throughput</h2>
+              <dt>Source lag</dt>
+              <dd id="source-lag">--</dd>
             </div>
-            <span>Workers</span>
-          </div>
-          <div class="metric-value"><strong id="detection-rate">--</strong><span>/ sec</span></div>
-          <p>Positive and negative classifications completed</p>
-          <svg class="sparkline" id="detection-sparkline" viewBox="0 0 240 54" preserveAspectRatio="none" aria-label="Recent classification rate"></svg>
-        </article>
-
-        <article class="metric-card">
-          <div class="metric-heading">
             <div>
-              <span class="stage-dot stage-label"></span>
-              <h2>Positive labels</h2>
+              <dt>Queue depth</dt>
+              <dd id="total-depth">--</dd>
             </div>
-            <span>Matches</span>
-          </div>
-          <div class="metric-value"><strong id="label-rate">--</strong><span>/ sec</span></div>
-          <p>Posts matching a configured spoiler tag</p>
-          <svg class="sparkline" id="label-sparkline" viewBox="0 0 240 54" preserveAspectRatio="none" aria-label="Recent positive label rate"></svg>
-        </article>
-
-        <article class="metric-card">
-          <div class="metric-heading">
             <div>
-              <span class="stage-dot stage-publish"></span>
-              <h2>Publishing</h2>
+              <dt>Events received</dt>
+              <dd id="events-received">--</dd>
             </div>
-            <span>Publisher</span>
-          </div>
-          <div class="metric-value"><strong id="publish-rate">--</strong><span>/ sec</span></div>
-          <p>Labels committed downstream</p>
-          <svg class="sparkline" id="publish-sparkline" viewBox="0 0 240 54" preserveAspectRatio="none" aria-label="Recent publication rate"></svg>
-        </article>
-      </section>
-
-      <section class="content-grid">
-        <article class="panel throughput-panel" aria-labelledby="throughput-title">
-          <div class="panel-heading">
             <div>
-              <h2 id="throughput-title">Throughput trend</h2>
-              <p>Last 60 live samples</p>
+              <dt>Reconnects</dt>
+              <dd id="reconnects">--</dd>
             </div>
-            <div class="chart-legend" aria-label="Chart legend">
-              <span><i class="legend-ingest"></i>Ingested</span>
-              <span><i class="legend-detect"></i>Classified</span>
-              <span><i class="legend-label"></i>Positive</span>
-              <span><i class="legend-publish"></i>Published</span>
-            </div>
-          </div>
-          <div class="chart-shell">
-            <div class="chart-scale"><span id="chart-max">--</span><span>0</span></div>
-            <svg id="throughput-chart" viewBox="0 0 720 230" preserveAspectRatio="none" aria-label="Pipeline throughput over time">
-              <g class="chart-grid" aria-hidden="true">
-                <line x1="0" y1="1" x2="720" y2="1"></line>
-                <line x1="0" y1="76" x2="720" y2="76"></line>
-                <line x1="0" y1="153" x2="720" y2="153"></line>
-                <line x1="0" y1="229" x2="720" y2="229"></line>
-              </g>
-              <path id="chart-ingestion" class="chart-line chart-ingest"></path>
-              <path id="chart-detection" class="chart-line chart-detect"></path>
-              <path id="chart-label" class="chart-line chart-label"></path>
-              <path id="chart-publish" class="chart-line chart-publish"></path>
-            </svg>
-          </div>
-        </article>
-
-        <article class="panel queue-panel" aria-labelledby="queues-title">
-          <div class="panel-heading">
-            <div>
-              <h2 id="queues-title">Queue health</h2>
-              <p>Pending and leased work</p>
-            </div>
-            <span id="bottleneck" class="status-badge">Evaluating</span>
-          </div>
-
-          <div class="queue-row" id="post-queue">
-            <div class="queue-title">
-              <span class="queue-icon">P</span>
-              <div><strong>Post queue</strong><span>Reader to detectors</span></div>
-            </div>
-            <div class="queue-values">
-              <strong id="post-depth">--</strong>
-              <span id="post-age">--</span>
-            </div>
-            <div class="queue-track"><i id="post-fill"></i></div>
-          </div>
-
-          <div class="queue-row" id="label-queue">
-            <div class="queue-title">
-              <span class="queue-icon">L</span>
-              <div><strong>Label queue</strong><span>Detectors to publisher</span></div>
-            </div>
-            <div class="queue-values">
-              <strong id="label-depth">--</strong>
-              <span id="label-age">--</span>
-            </div>
-            <div class="queue-track"><i id="label-fill"></i></div>
-          </div>
-        </article>
-      </section>
-
-      <section class="panel worker-panel" aria-labelledby="workers-title">
-        <div class="panel-heading">
-          <div>
-            <h2 id="workers-title">Worker pools</h2>
-            <p>Active leases and recent queue/SQLite contention</p>
-          </div>
-          <span class="status-badge" id="worker-window">Rolling window</span>
-        </div>
-
-        <div class="worker-grid">
-          <article class="worker-pool" id="detector-pool">
-            <div class="worker-pool-heading">
-              <div><span class="stage-dot stage-detect"></span><strong>Detectors</strong></div>
-              <strong id="detector-workers">-- / -- busy</strong>
-            </div>
-            <div class="worker-track"><i id="detector-worker-fill"></i></div>
-            <dl class="worker-facts">
-              <div><dt>Utilization</dt><dd id="detector-utilization">--</dd></div>
-              <div><dt>Post shards</dt><dd id="detector-shards">--</dd></div>
-              <div><dt>Avg ingest → classify</dt><dd id="detector-traversal">--</dd></div>
-              <div><dt>Avg DB claim</dt><dd id="detector-db-wait">--</dd></div>
-            </dl>
-          </article>
-
-          <article class="worker-pool" id="publisher-pool">
-            <div class="worker-pool-heading">
-              <div><span class="stage-dot stage-publish"></span><strong>Publishers</strong></div>
-              <strong id="publisher-workers">-- / -- busy</strong>
-            </div>
-            <div class="worker-track"><i id="publisher-worker-fill"></i></div>
-            <dl class="worker-facts">
-              <div><dt>Utilization</dt><dd id="publisher-utilization">--</dd></div>
-              <div><dt>Label shards</dt><dd id="publisher-shards">--</dd></div>
-              <div><dt>Avg ingest → publish</dt><dd id="publisher-traversal">--</dd></div>
-              <div><dt>Avg DB claim</dt><dd id="publisher-db-wait">--</dd></div>
-            </dl>
-          </article>
-        </div>
-        <p class="worker-note">Traversal begins when the reader accepts a post and ends at classification or publication acknowledgement. DB claim includes SQLite lock wait and claim-query time.</p>
-      </section>
-
-      <section class="content-grid lower-grid">
-        <article class="panel totals-panel" aria-labelledby="totals-title">
-          <div class="panel-heading">
-            <div>
-              <h2 id="totals-title">Lifetime activity</h2>
-              <p>Since the current databases were created</p>
-            </div>
-          </div>
-          <dl id="totals" class="totals-list"></dl>
-        </article>
-
-        <article class="panel configuration-panel" aria-labelledby="configuration-title">
-          <div class="panel-heading">
-            <div>
-              <h2 id="configuration-title">Detector configuration</h2>
-              <p id="detector-version">--</p>
-            </div>
-          </div>
-          <dl class="configuration-list">
-            <div><dt>Published label</dt><dd><code id="label-value">--</code></dd></div>
-            <div><dt>Active tags</dt><dd id="tag-count">--</dd></div>
           </dl>
-          <div class="tags" id="tags"></div>
+        </section>
+
+        <section class="metric-grid" aria-label="Pipeline rates">
+          <article class="metric-card">
+            <div class="metric-heading">
+              <div>
+                <span class="stage-dot stage-ingest"></span>
+                <h2>Ingestion</h2>
+              </div>
+              <span>Reader</span>
+            </div>
+            <div class="metric-value"><strong id="ingestion-rate">--</strong><span>/ sec</span></div>
+            <p>Posts accepted from Jetstream</p>
+            <svg class="sparkline" id="ingestion-sparkline" viewBox="0 0 240 54" preserveAspectRatio="none" aria-label="Recent ingestion rate"></svg>
+          </article>
+
+          <article class="metric-card">
+            <div class="metric-heading">
+              <div>
+                <span class="stage-dot stage-detect"></span>
+                <h2>Detector throughput</h2>
+              </div>
+              <span>Workers</span>
+            </div>
+            <div class="metric-value"><strong id="detection-rate">--</strong><span>/ sec</span></div>
+            <p>Positive and negative classifications completed</p>
+            <svg class="sparkline" id="detection-sparkline" viewBox="0 0 240 54" preserveAspectRatio="none" aria-label="Recent classification rate"></svg>
+          </article>
+
+          <article class="metric-card">
+            <div class="metric-heading">
+              <div>
+                <span class="stage-dot stage-label"></span>
+                <h2>Positive labels</h2>
+              </div>
+              <span>Matches</span>
+            </div>
+            <div class="metric-value"><strong id="label-rate">--</strong><span>/ sec</span></div>
+            <p>Posts matching a configured spoiler tag</p>
+            <svg class="sparkline" id="label-sparkline" viewBox="0 0 240 54" preserveAspectRatio="none" aria-label="Recent positive label rate"></svg>
+          </article>
+
+          <article class="metric-card">
+            <div class="metric-heading">
+              <div>
+                <span class="stage-dot stage-publish"></span>
+                <h2>Publishing</h2>
+              </div>
+              <span>Publisher</span>
+            </div>
+            <div class="metric-value"><strong id="publish-rate">--</strong><span>/ sec</span></div>
+            <p>Labels committed downstream</p>
+            <svg class="sparkline" id="publish-sparkline" viewBox="0 0 240 54" preserveAspectRatio="none" aria-label="Recent publication rate"></svg>
+          </article>
+        </section>
+
+        <section class="content-grid">
+          <article class="panel throughput-panel" aria-labelledby="throughput-title">
+            <div class="panel-heading">
+              <div>
+                <h2 id="throughput-title">Throughput trend</h2>
+                <p>Last 60 live samples</p>
+              </div>
+              <div class="chart-legend" aria-label="Chart legend">
+                <span><i class="legend-ingest"></i>Ingested</span>
+                <span><i class="legend-detect"></i>Classified</span>
+                <span><i class="legend-label"></i>Positive</span>
+                <span><i class="legend-publish"></i>Published</span>
+              </div>
+            </div>
+            <div class="chart-shell">
+              <div class="chart-scale"><span id="chart-max">--</span><span>0</span></div>
+              <svg id="throughput-chart" viewBox="0 0 720 230" preserveAspectRatio="none" aria-label="Pipeline throughput over time">
+                <g class="chart-grid" aria-hidden="true">
+                  <line x1="0" y1="1" x2="720" y2="1"></line>
+                  <line x1="0" y1="76" x2="720" y2="76"></line>
+                  <line x1="0" y1="153" x2="720" y2="153"></line>
+                  <line x1="0" y1="229" x2="720" y2="229"></line>
+                </g>
+                <path id="chart-ingestion" class="chart-line chart-ingest"></path>
+                <path id="chart-detection" class="chart-line chart-detect"></path>
+                <path id="chart-label" class="chart-line chart-label"></path>
+                <path id="chart-publish" class="chart-line chart-publish"></path>
+              </svg>
+            </div>
+          </article>
+
+          <article class="panel queue-panel" aria-labelledby="queues-title">
+            <div class="panel-heading">
+              <div>
+                <h2 id="queues-title">Queue health</h2>
+                <p>Pending and leased work</p>
+              </div>
+              <span id="bottleneck" class="status-badge">Evaluating</span>
+            </div>
+
+            <div class="queue-row" id="post-queue">
+              <div class="queue-title">
+                <span class="queue-icon">P</span>
+                <div><strong>Post queue</strong><span>Reader to detectors</span></div>
+              </div>
+              <div class="queue-values">
+                <strong id="post-depth">--</strong>
+                <span id="post-age">--</span>
+              </div>
+              <div class="queue-track"><i id="post-fill"></i></div>
+            </div>
+
+            <div class="queue-row" id="label-queue">
+              <div class="queue-title">
+                <span class="queue-icon">L</span>
+                <div><strong>Label queue</strong><span>Detectors to publisher</span></div>
+              </div>
+              <div class="queue-values">
+                <strong id="label-depth">--</strong>
+                <span id="label-age">--</span>
+              </div>
+              <div class="queue-track"><i id="label-fill"></i></div>
+            </div>
+          </article>
+        </section>
+
+        <section class="panel worker-panel" aria-labelledby="workers-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="workers-title">Worker pools</h2>
+              <p>Active leases and recent queue/SQLite contention</p>
+            </div>
+            <span class="status-badge" id="worker-window">Rolling window</span>
+          </div>
+
+          <div class="worker-grid">
+            <article class="worker-pool" id="detector-pool">
+              <div class="worker-pool-heading">
+                <div><span class="stage-dot stage-detect"></span><strong>Detectors</strong></div>
+                <strong id="detector-workers">-- / -- busy</strong>
+              </div>
+              <div class="worker-track"><i id="detector-worker-fill"></i></div>
+              <dl class="worker-facts">
+                <div><dt>Utilization</dt><dd id="detector-utilization">--</dd></div>
+                <div><dt>Post shards</dt><dd id="detector-shards">--</dd></div>
+                <div><dt>Avg ingest → classify</dt><dd id="detector-traversal">--</dd></div>
+                <div><dt>Avg DB claim</dt><dd id="detector-db-wait">--</dd></div>
+              </dl>
+            </article>
+
+            <article class="worker-pool" id="publisher-pool">
+              <div class="worker-pool-heading">
+                <div><span class="stage-dot stage-publish"></span><strong>Publishers</strong></div>
+                <strong id="publisher-workers">-- / -- busy</strong>
+              </div>
+              <div class="worker-track"><i id="publisher-worker-fill"></i></div>
+              <dl class="worker-facts">
+                <div><dt>Utilization</dt><dd id="publisher-utilization">--</dd></div>
+                <div><dt>Label shards</dt><dd id="publisher-shards">--</dd></div>
+                <div><dt>Avg ingest → publish</dt><dd id="publisher-traversal">--</dd></div>
+                <div><dt>Avg DB claim</dt><dd id="publisher-db-wait">--</dd></div>
+              </dl>
+            </article>
+          </div>
+          <p class="worker-note">Traversal begins when the reader accepts a post and ends at classification or publication acknowledgement. DB claim includes SQLite lock wait and claim-query time.</p>
+        </section>
+
+        <section class="content-grid lower-grid">
+          <article class="panel totals-panel" aria-labelledby="totals-title">
+            <div class="panel-heading">
+              <div>
+                <h2 id="totals-title">Lifetime activity</h2>
+                <p>Since the current databases were created</p>
+              </div>
+            </div>
+            <dl id="totals" class="totals-list"></dl>
+          </article>
+
+          <article class="panel configuration-panel" aria-labelledby="configuration-title">
+            <div class="panel-heading">
+              <div>
+                <h2 id="configuration-title">Detector configuration</h2>
+                <p id="detector-version">--</p>
+              </div>
+            </div>
+            <dl class="configuration-list">
+              <div><dt>Published label</dt><dd><code id="label-value">--</code></dd></div>
+              <div><dt>Active tags</dt><dd id="tag-count">--</dd></div>
+            </dl>
+            <div class="tags" id="tags"></div>
+          </article>
+        </section>
+      </div>
+
+      <section id="spoilers-panel" role="tabpanel" aria-labelledby="spoilers-tab" tabindex="0" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>Stats for Nerds</h1>
+            <p>Recent messages classified as spoilers and acknowledged by the publisher.</p>
+          </div>
+        </div>
+
+        <article class="panel" aria-labelledby="spoilers-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="spoilers-title">Recent spoilers</h2>
+              <p>Latest 50 messages, newest first</p>
+            </div>
+          </div>
+          <p id="spoiler-empty">Waiting for live telemetry.</p>
+          <ol id="spoiler-list" class="spoiler-list"></ol>
         </article>
       </section>
 

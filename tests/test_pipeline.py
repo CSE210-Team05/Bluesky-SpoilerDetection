@@ -485,6 +485,7 @@ def test_detector_handoff_is_idempotent(tmp_path: Path) -> None:
     assert claimed[0].job.label_value == detector.label_value
     assert claimed[0].job.detector_version == detector.version
     assert claimed[0].job.pipeline_started_at == positive.received_at
+    assert claimed[0].job.text == positive.text
     assert {delivery.job.label_value for delivery in claimed} == {"spoiler"}
 
     duplicate = LabelJob.create(
@@ -1376,7 +1377,8 @@ def test_dashboard_polls_same_origin_live_metrics() -> None:
     assert "raw.githubusercontent.com" not in app
     assert "endpointRegistry" not in app
     assert "window.setInterval(refresh, 1_000)" in app
-    assert 'src="app.js?v=11"' in index
+    assert 'src="app.js?v=12"' in index
+    assert 'href="styles.css?v=3"' in index
     assert '<span class="environment">Local</span>' in index
     assert "Worker pools" in index
     assert 'id="detector-workers"' in index
@@ -1430,3 +1432,189 @@ def test_agent_guide_is_discoverable_and_tracks_core_contracts() -> None:
     assert "config/performance.json" in guide
     assert 'python -m pytest -m "not e2e and not performance"' in guide
     assert "Required quality gate" in guide
+
+
+def test_label_job_preserves_original_text() -> None:
+    job = LabelJob.create(
+        post_uri="at://did:plc:test/app.bsky.feed.post/1",
+        post_cid="cid-1",
+        label_value="spoiler",
+        detector_version="test-v1",
+        text="A finale spoiler",
+    )
+
+    assert job.text == "A finale spoiler"
+
+
+def test_recent_spoilers_empty(tmp_path: Path) -> None:
+    with closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        assert labels.recent_spoilers() == []
+
+
+def test_recent_spoilers_only_includes_published_jobs(tmp_path: Path) -> None:
+    with closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = LabelJob.create(
+            post_uri="at://did:plc:test/app.bsky.feed.post/1",
+            post_cid="cid-1",
+            label_value="spoiler",
+            detector_version="test-v1",
+            text="A finale spoiler",
+        )
+
+        assert labels.enqueue(job)
+        assert labels.recent_spoilers() == []
+
+        claimed = labels.claim("publisher-a")
+        assert len(claimed) == 1
+        assert claimed[0].job.text == job.text
+        assert labels.recent_spoilers() == []
+
+        assert labels.acknowledge(job.job_id, "publisher-a")
+
+        recent = labels.recent_spoilers()
+        assert len(recent) == 1
+        assert recent[0]["text"] == job.text
+        assert recent[0]["label_value"] == "spoiler"
+
+        assert not labels.enqueue(job)
+        assert len(labels.recent_spoilers()) == 1
+
+
+def test_recent_spoilers_are_ordered_and_limited(tmp_path: Path) -> None:
+    with closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        for index in range(60):
+            timestamp = 100.0 + index * 10
+            job = LabelJob.create(
+                post_uri=f"at://did:plc:test/app.bsky.feed.post/{index}",
+                post_cid=f"cid-{index}",
+                label_value="spoiler",
+                detector_version="test-v1",
+                detected_at=timestamp,
+                text=f"Spoiler message {index}",
+            )
+
+            assert labels.enqueue(job, now=timestamp)
+            assert len(labels.claim("publisher-a", now=timestamp + 1)) == 1
+            assert labels.acknowledge(
+                job.job_id, "publisher-a", now=timestamp + 2,
+            )
+
+        recent = labels.recent_spoilers()
+
+        assert len(recent) == 50
+        assert [entry["text"] for entry in recent] == [
+            f"Spoiler message {index}"
+            for index in range(59, 9, -1)
+        ]
+        assert labels.metrics()["published_total"] == 60
+
+
+def test_recent_spoilers_survive_reopening(tmp_path: Path) -> None:
+    database = tmp_path / "labels.sqlite3"
+
+    with closing(LabelQueue(database)) as labels:
+        job = LabelJob.create(
+            post_uri="at://did:plc:test/app.bsky.feed.post/1",
+            post_cid="cid-1",
+            label_value="spoiler",
+            detector_version="test-v1",
+            text="A persistent spoiler",
+        )
+
+        assert labels.enqueue(job)
+        assert len(labels.claim("publisher-a")) == 1
+        assert labels.acknowledge(job.job_id, "publisher-a")
+
+    with closing(LabelQueue(database, migrate=False)) as reopened:
+        recent = reopened.recent_spoilers()
+        assert len(recent) == 1
+        assert recent[0]["text"] == "A persistent spoiler"
+
+
+def test_recent_spoilers_excludes_failed_publications(tmp_path: Path) -> None:
+    class FailingClient:
+        def publish(self, job: LabelJob) -> None:
+            raise RuntimeError("controlled publication failure")
+
+    with closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = LabelJob.create(
+            post_uri="at://did:plc:test/app.bsky.feed.post/1",
+            post_cid="cid-1",
+            label_value="spoiler",
+            detector_version="test-v1",
+            text="A failed spoiler publication",
+        )
+
+        assert labels.enqueue(job)
+
+        result = publish_once(labels, FailingClient(), "publisher-a")
+
+        assert result == {"claimed": 1, "published": 0, "failed": 1}
+        assert labels.recent_spoilers() == []
+
+
+def test_recent_spoilers_survive_shard_rectification(tmp_path: Path) -> None:
+    database = tmp_path / "labels.sqlite3"
+
+    with closing(LabelQueue(database)) as labels:
+        for index in range(10):
+            timestamp = 100.0 + index * 10
+            job = LabelJob.create(
+                post_uri=f"at://did:plc:test/app.bsky.feed.post/{index}",
+                post_cid=f"cid-{index}",
+                label_value="spoiler",
+                detector_version="test-v1",
+                detected_at=timestamp,
+                text=f"Spoiler message {index}",
+            )
+
+            assert labels.enqueue(job, now=timestamp)
+            assert len(labels.claim("publisher-a", now=timestamp + 1)) == 1
+            assert labels.acknowledge(
+                job.job_id, "publisher-a", now=timestamp + 2,
+            )
+
+        expected = labels.recent_spoilers()
+
+    paths = rectify_label_shards(database, 4)
+
+    with closing(ShardedLabelQueue(paths, migrate=False)) as labels:
+        assert labels.recent_spoilers() == expected
+        assert labels.metrics()["published_total"] == 10
+
+    paths = rectify_label_shards(database, 2)
+
+    with closing(ShardedLabelQueue(paths, migrate=False)) as labels:
+        assert labels.recent_spoilers() == expected
+        assert labels.metrics()["published_total"] == 10
+
+
+def test_metrics_snapshot_includes_recent_spoilers(tmp_path: Path) -> None:
+    config = tmp_path / "tags.json"
+    config.write_text(
+        '{"label_value":"spoiler","version":"test-v1","tags":["finale"]}',
+        encoding="utf-8",
+    )
+
+    with (
+        closing(PostQueue(tmp_path / "posts.sqlite3")) as posts,
+        closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels,
+    ):
+        job = LabelJob.create(
+            post_uri="at://did:plc:test/app.bsky.feed.post/1",
+            post_cid="cid-1",
+            label_value="spoiler",
+            detector_version="test-v1",
+            text="A spoiler for the dashboard",
+        )
+
+        assert labels.enqueue(job)
+        assert len(labels.claim("publisher-a")) == 1
+        assert labels.acknowledge(job.job_id, "publisher-a")
+
+        snapshot = build_snapshot(posts, labels, config)
+
+        assert snapshot["recent_spoilers"] == labels.recent_spoilers()
+        assert len(snapshot["recent_spoilers"]) == 1
+        assert snapshot["recent_spoilers"][0]["text"] == job.text
+        assert snapshot["totals"]["published"] == 1

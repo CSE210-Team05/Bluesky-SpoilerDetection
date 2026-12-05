@@ -127,3 +127,24 @@ mistaking it for front-to-back latency.
 
 Use `Ctrl-C` for coordinated shutdown. A finite replay exits automatically
 after the reader reaches EOF and both queues drain.
+
+
+### Recent spoilers
+
+The dashboard provides two tabs: **Performance** and **Stats for Nerds**.
+The Performance tab displays pipeline metrics, while Stats for Nerds displays
+a rolling list of the 50 most recently acknowledged spoiler publications,
+ordered newest first.
+
+Each entry includes the original post text, label value, and publication
+timestamp. Pending, leased, and failed label jobs are not included until
+publication is successfully acknowledged. Older publications without stored
+post text are omitted.
+
+The list refreshes automatically with the metrics snapshot. Recent spoiler
+history persists across coordinator restarts and label shard rectification.
+The history is bounded independently of the published-label records used
+for publication idempotency.
+
+Recent spoiler messages are served through the local `/metrics` endpoint.
+They are not included in the static documentation site.
