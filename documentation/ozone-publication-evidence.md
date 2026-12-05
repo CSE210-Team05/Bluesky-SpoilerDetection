@@ -27,11 +27,23 @@ The Azure service is temporary and this is a dated observation, not a guarantee
 that the service or post will remain available. No credentials are included in
 this evidence.
 
+## Duplicate-delivery check on 2026-12-05
+
+The same controlled post URI, CID, and label value were used to reconstruct
+and resend the deterministic job ID through the integrated client. Ozone's
+`emitEvent` returned HTTP 400 with `DuplicateExternalId`; the client treated
+that response as success. A public label query before and after returned one
+matching label with the same creation timestamp and signature digest, so no
+change to the published record was observed.
+
+This was a direct repeat request. It did not simulate an actual lost network
+response, a queue worker restart, or prove that no event was broadcast on the
+subscription stream.
+
 ## Scope and remaining checks
 
 The replay exercised the reader, detector, queues, publisher worker, integrated
 PDS-proxied client, and Ozone. The input was a file, so this test did not
-exercise live Jetstream ingestion. It also did not test duplicate delivery,
-recovery after a lost response, or removing an incorrect label. Those remain
-separate checks for issue #5. The subscriber display was confirmed by the
+exercise live Jetstream ingestion. Recovery after a lost response, queue worker
+restart, and removing an incorrect label remain separate checks for issue #5. The subscriber display was confirmed by the
 operator; the public query above verifies the service label fields separately.
