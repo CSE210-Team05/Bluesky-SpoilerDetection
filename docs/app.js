@@ -1,3 +1,4 @@
+
 const byId = (id) => document.getElementById(id);
 const metricsSource = "/metrics";
 const svgNamespace = "http://www.w3.org/2000/svg";
@@ -266,6 +267,7 @@ function render(data) {
 
   renderConfiguration(data.configuration);
   renderTotals(data.totals);
+  renderSpoilers(data.recent_spoilers || []);
   renderWorkers(data.workers || {});
   renderHealth(data.stream || {}, new Date(data.generated_at), data.queues);
   byId("error").hidden = true;
@@ -329,6 +331,51 @@ async function refresh() {
   }
 }
 
+function renderSpoilers(spoilers) {
+  const entries = spoilers.slice(0, 50);
+  byId("spoiler-empty").textContent = "No recent spoilers published yet.";
+  byId("spoiler-empty").hidden = entries.length > 0;
+  byId("spoiler-list").replaceChildren(...entries.map((spoiler) => {
+    const item = document.createElement("li");
+    const metadata = document.createElement("div");
+    metadata.className = "spoiler-metadata";
+    metadata.textContent = `${spoiler.label_value} · ${new Date(spoiler.published_at * 1000).toLocaleString()}`;
+    const message = document.createElement("p");
+    message.textContent = spoiler.text;
+    item.append(metadata, message);
+    return item;
+  }));
+}
+
+function initializeTabs() {
+  const tabs = [byId("performance-tab"), byId("spoilers-tab")];
+
+  function selectTab(selected) {
+    tabs.forEach((tab) => {
+      const active = tab === selected;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      byId(tab.getAttribute("aria-controls")).hidden = !active;
+    });
+    byId("current-view").textContent = selected.textContent;
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => selectTab(tab));
+    tab.addEventListener("keydown", (event) => {
+      let next;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") next = tabs[1 - index];
+      else if (event.key === "Home") next = tabs[0];
+      else if (event.key === "End") next = tabs[1];
+      else return;
+      event.preventDefault();
+      selectTab(next);
+      next.focus();
+    });
+  });
+}
+
+initializeTabs();
 refresh();
 window.setInterval(refresh, 1_000);
 window.setInterval(updateWatchdog, 1_000);

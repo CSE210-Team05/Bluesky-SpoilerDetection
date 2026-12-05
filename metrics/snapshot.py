@@ -48,6 +48,7 @@ def build_snapshot(
         "generated_at": datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
         "window_seconds": window_seconds,
         "configuration": config,
+        "recent_spoilers": label_queue.recent_spoilers(),
         "rates": {
             "ingestion_per_second": posts["ingestion_rate_per_second"],
             "label_per_second": posts["label_rate_per_second"],

@@ -41,7 +41,7 @@ Component ownership is strict:
 - `Bluesky_interface/` owns Jetstream parsing, the durable cursor, stream health,
   post queue schemas, and post queue sharding.
 - `spoiler_interface/` owns detector handoff, label queue schemas, label queue
-  sharding, and durable positive-result persistence.
+  sharding, durable positive-result persistence, and recent spoiler history.
 - `spoiler_interface/spoiler_core/spoiler_detector.py` owns pure classification
   and the thin detector worker loop.
 - `label_publisher/` owns label publication and publisher acknowledgements.
@@ -67,6 +67,10 @@ behavior to the owning interface and exercise it through that public API.
   count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
 - The post URI, CID, and label value form the label publication identity.
+- Original post text follows positive detections into the label queue.
+  Recent spoiler history includes only acknowledged publications and retains
+  the latest 50 messages per shard. History retention must not remove
+  published-label idempotency records.
 - SQLite databases must be on local disk, not a network filesystem.
 - Queue instances are process-local and retain idle WAL anchors to avoid
   checkpointing on every operation. Operation connections use `FULL`
@@ -74,8 +78,9 @@ behavior to the owning interface and exercise it through that public API.
   paths; read-only `migrate=False` adapters do not open anchors. Construct fresh
   queue instances in child processes instead of passing live connections.
 - Configured shard counts are authoritative. Startup rectification must preserve
-  active/dead jobs, counters, metric buckets, stream state, cursors, and
-  published-label idempotency history before switching manifests.
+  active/dead jobs, counters, metric buckets, stream state, cursors,
+  recent spoiler history, and published-label idempotency history before
+  switching manifests.
 - Schema changes must migrate existing databases and remain compatible with
   rectification from an older generation. Metrics readers use `migrate=False`
   and must never perform schema writes.
@@ -127,6 +132,11 @@ is supported by evidence.
 - The live metrics dashboard is loopback-only and served by the coordinator.
   Do not publish runtime data or database contents to GitHub Pages.
 - The public GitHub Pages site contains only rendered MkDocs documentation.
+- The Performance tab displays pipeline metrics. The Stats for Nerds tab
+  displays up to 50 recently acknowledged spoiler messages, newest first.
+- Recent spoiler history is exposed through the label queue's public
+  `recent_spoilers()` API and included in the read-only metrics snapshot.
+  Older publications without stored post text are omitted.
 
 When dashboard JavaScript or CSS changes, increment its cache-busting query
 version in `docs/index.html` and update the corresponding test assertion.
