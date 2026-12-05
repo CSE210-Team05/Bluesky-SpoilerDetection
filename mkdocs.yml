@@ -16,6 +16,7 @@ nav:
   - Operations: operations.md
   - Quality gates: quality-gates.md
   - Automatic detection evidence: automatic-detection-evidence.md
+  - Ozone publication evidence: ozone-publication-evidence.md
 
 markdown_extensions:
   - admonition
