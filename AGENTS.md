@@ -62,6 +62,8 @@ behavior to the owning interface and exercise it through that public API.
 - Post and label job IDs are deterministic. Preserve their identity inputs.
 - A positive detection must be inserted durably into the label queue before its
   source post is acknowledged. Reversing that order can lose labels.
+- Publisher dry run is the default when `publishers.dry_run` is omitted; only
+  an explicit boolean `false` enables live publication.
 - A publication is acknowledged only after the publishing client succeeds.
   Ozone's `DuplicateExternalId` counts as success because the label job ID is
   sent as `externalId`.

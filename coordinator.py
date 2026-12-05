@@ -74,7 +74,10 @@ def live_publisher_policy(config: dict[str, Any]) -> LivePublisherPolicy | None:
     is limited. It also keeps each claimed batch inside its lease.
     """
     publishers = config["publishers"]
-    if publishers.get("dry_run", False) or int(publishers.get("workers", 0)) == 0:
+    dry_run = publishers.get("dry_run", True)
+    if not isinstance(dry_run, bool):
+        raise ValueError("publishers.dry_run must be a boolean")
+    if dry_run or int(publishers.get("workers", 0)) == 0:
         return None
     raw_live = publishers.get("live")
     settings = LiveLabelerSettings.from_config(raw_live)

@@ -56,6 +56,30 @@ def test_dry_run_and_idle_publishers_need_no_live_settings(tmp_path: Path) -> No
     assert coordinator.live_publisher_policy(_config(tmp_path, workers=0, live=None)) is None
 
 
+def test_missing_dry_run_stays_simulated_even_with_live_settings(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    del config["publishers"]["dry_run"]
+    config_path = tmp_path / "missing-mode.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    loaded = coordinator.load_config(config_path)
+    coordinator.validate_live_environment(loaded, {})
+    command = next(
+        spec.command
+        for spec in coordinator.build_component_specs(loaded, python_executable="python-test")
+        if spec.name == "publisher-1"
+    )
+    assert "--dry-run" in command
+    assert "--live" not in command
+
+
+@pytest.mark.parametrize("value", [None, "false", 0, 1])
+def test_dry_run_rejects_non_boolean_values(tmp_path: Path, value: Any) -> None:
+    config = _config(tmp_path, dry_run=value)
+    with pytest.raises(ValueError, match="publishers.dry_run must be a boolean"):
+        coordinator.live_publisher_policy(config)
+
+
 def test_live_policy_defaults_to_one_worker_and_batch_of_one(tmp_path: Path) -> None:
     policy = coordinator.live_publisher_policy(_config(tmp_path))
     assert policy is not None

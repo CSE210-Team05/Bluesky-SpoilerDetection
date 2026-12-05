@@ -150,8 +150,9 @@ Recent spoiler messages are served through the local `/metrics` endpoint.
 They are not included in the static documentation site.
 ## Live label publishing
 
-Publishers run in dry-run mode by default (`publishers.dry_run: true`): they
-print each label and acknowledge it without contacting Bluesky. Setting
+Publishers run in dry-run mode by default (`publishers.dry_run: true` or
+omitted): they print each label and acknowledge it without contacting Bluesky.
+The setting must be a boolean. Setting
 `dry_run` to `false` publishes through an [Ozone](https://atproto.com/guides/using-ozone)
 labeler. The hosted labeler itself (account, service DID, signing key,
 `spoiler` definition) is described in [MVP spoiler label](spoiler-label.md).
