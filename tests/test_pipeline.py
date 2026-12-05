@@ -920,7 +920,14 @@ def test_publisher_acknowledges_success(tmp_path: Path) -> None:
     client = RecordingClient()
 
     result = publish_once(labels, client, "publisher-a")
-    assert result == {"claimed": 1, "published": 1, "failed": 0}
+    assert result == {
+        "claimed": 1,
+        "published": 1,
+        "failed": 0,
+        "dead_lettered": 0,
+        "deferred": 0,
+        "pause_seconds": 0.0,
+    }
     assert client.jobs == [job]
     assert labels.metrics()["published_total"] == 1
     assert not labels.enqueue(job)
@@ -1377,8 +1384,10 @@ def test_dashboard_polls_same_origin_live_metrics() -> None:
     assert "raw.githubusercontent.com" not in app
     assert "endpointRegistry" not in app
     assert "window.setInterval(refresh, 1_000)" in app
-    assert 'src="app.js?v=12"' in index
-    assert 'href="styles.css?v=3"' in index
+    assert 'src="app.js?v=13"' in index
+    assert 'href="styles.css?v=4"' in index
+    assert 'id="publisher-halt"' in index
+    assert "renderSupervision(data.supervision)" in app
     assert '<span class="environment">Local</span>' in index
     assert "Worker pools" in index
     assert 'id="detector-workers"' in index
@@ -1549,7 +1558,9 @@ def test_recent_spoilers_excludes_failed_publications(tmp_path: Path) -> None:
 
         result = publish_once(labels, FailingClient(), "publisher-a")
 
-        assert result == {"claimed": 1, "published": 0, "failed": 1}
+        assert result["claimed"] == 1
+        assert result["published"] == 0
+        assert result["failed"] == 1
         assert labels.recent_spoilers() == []
 
 

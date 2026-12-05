@@ -45,6 +45,9 @@ Component ownership is strict:
 - `spoiler_interface/spoiler_core/spoiler_detector.py` owns pure classification
   and the thin detector worker loop.
 - `label_publisher/` owns label publication and publisher acknowledgements.
+  `publisher.py` maps client failure classes (`errors.py`) onto label-queue
+  operations; `ozone_client.py` is the live Ozone XRPC client behind the
+  `LabelClient` protocol. `DryRunLabelClient` remains the default.
 - `metrics/` owns read-only aggregate snapshots and the loopback HTTP gateway.
 - `docs/` contains the local live-dashboard assets. It is not the MkDocs source.
 - `documentation/` contains the MkDocs project documentation.
@@ -60,6 +63,21 @@ behavior to the owning interface and exercise it through that public API.
 - A positive detection must be inserted durably into the label queue before its
   source post is acknowledged. Reversing that order can lose labels.
 - A publication is acknowledged only after the publishing client succeeds.
+  Ozone's `DuplicateExternalId` counts as success because the label job ID is
+  sent as `externalId`.
+- Publication failures follow the table in `documentation/operations.md`:
+  rate limits and publisher halts release jobs without spending attempts
+  (`LabelQueue.retry(count_attempt=False)`), transient errors back off and
+  dead-letter at `max_attempts`, and permanent rejections use
+  `LabelQueue.dead_letter()`. Match XRPC errors by `error` name, never by
+  message text.
+- A publisher halt (exit 78 rejected, 79 login rate limited) stops only the
+  publisher group, without restarts; the reader and detectors keep buffering
+  into the label queue. Do not make halted publishers restart or re-login in
+  a loop.
+- Live publishing keeps `live.batch_size` x worst-case publish time inside
+  `lease_seconds`: `acknowledge()` only fails after another worker re-claims
+  an expired lease, which would send the same label twice.
 - Retries and expired leases must not create a second logical job.
 - `PostQueue.acknowledge` and `PostQueue.retry` require the `attempt_count`
   captured in `ClaimedPost`. They reject expired or replaced claims, including
@@ -84,6 +102,10 @@ behavior to the owning interface and exercise it through that public API.
 - Schema changes must migrate existing databases and remain compatible with
   rectification from an older generation. Metrics readers use `migrate=False`
   and must never perform schema writes.
+- Labeler credentials come only from `SPOILER_LABELER_IDENTIFIER` and
+  `SPOILER_LABELER_APP_PASSWORD`. Never commit, log, or pass them on command
+  lines; error text from the service is redacted before it is printed or
+  stored in `last_error`.
 - Treat files under `data/` as user/runtime state. Never delete or rewrite them
   as part of a code change or test.
 
@@ -137,6 +159,10 @@ is supported by evidence.
 - Recent spoiler history is exposed through the label queue's public
   `recent_spoilers()` API and included in the read-only metrics snapshot.
   Older publications without stored post text are omitted.
+- The coordinator writes supervision state to `supervision.status_file`
+  (default `data/supervisor-status.json`). The gateway exposes only whitelisted
+  fields as `snapshot.supervision`, and the dashboard shows a banner when
+  publishers are halted.
 
 When dashboard JavaScript or CSS changes, increment its cache-busting query
 version in `docs/index.html` and update the corresponding test assertion.
@@ -181,6 +207,11 @@ python coordinator.py
 python coordinator.py --input event.jsonl
 python coordinator.py --max-events 100
 ```
+
+Live publishing (`publishers.dry_run: false`) additionally requires a
+`publishers.live` block and the two credential environment variables; see
+`documentation/operations.md`. Tests must use an injected transport and
+never contact a real labeler.
 
 ## Files and Generated Output
 

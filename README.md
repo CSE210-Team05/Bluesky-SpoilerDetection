@@ -19,8 +19,10 @@ reader -> SQLite post queue -> detector workers -> SQLite label queue -> publish
 
 The live reader rotates across Bluesky's public Jetstream JSON WebSockets and
 asks each server for `app.bsky.feed.post` events only. JSON Lines replay remains
-available for development, and the publisher is deliberately dry-run-only until
-a real AT Protocol labeling client and credentials are configured.
+available for development. Publishers run in dry-run mode by default; setting
+`publishers.dry_run` to `false` publishes through an Ozone labeler using
+credentials from the environment (see
+[Live label publishing](documentation/operations.md#live-label-publishing)).
 
 ## Try the pipeline locally
 
@@ -64,7 +66,7 @@ for both queues to drain and shuts the remaining components down. Without
 the cursor stored in the post database after a reconnect or restart.
 
 Worker counts, database locations, metrics settings, restart limits, and the
-temporary dry-run publisher setting live in `config/pipeline.json`. Stop the
+publisher mode live in `config/pipeline.json`. Stop the
 whole process group with `Ctrl-C`; individual failed workers are restarted up
 to the configured limit.
 
@@ -210,4 +212,9 @@ gate` status aggregates every job for branch protection.
   case-insensitive whole-word matching against configured spoiler tags.
   Matching posts produce positive decisions; unmatched posts produce negatives
   and create no label job.
-- Live Bluesky label publication remains an explicit integration task.
+- Live label publication goes through Ozone's `emitEvent` with the label job
+  ID as `externalId`. A hosted labeler and real-publication evidence are still
+  required before it is enabled (issue #5).
+- Labeler authentication, permission, or login-rate failures halt only the
+  publishers; the reader and detectors keep buffering into the label queue and
+  the dashboard shows why publishing stopped.

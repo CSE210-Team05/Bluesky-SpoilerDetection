@@ -259,6 +259,31 @@ def test_coordinator_renders_processed_event_in_local_dashboard(
             page.locator("#totals div").filter(has_text="Published").locator("dd")
         ).to_have_text("2", timeout=15_000)
 
+        def simulate_publisher_halt(route):
+            response = route.fetch()
+            snapshot = response.json()
+            snapshot["supervision"] = {
+                "publishers": {
+                    "state": "halted",
+                    "component": "publisher-1",
+                    "exit_code": 78,
+                    "reason": "test authentication failure",
+                }
+            }
+            route.fulfill(response=response, json=snapshot)
+
+        page.route("**/metrics**", simulate_publisher_halt)
+        banner = page.locator("#publisher-halt")
+        expect(banner).to_be_visible(timeout=15_000)
+        expect(banner).to_contain_text("test authentication failure")
+        spoilers_tab.click()
+        expect(spoilers_panel).to_be_visible()
+        expect(spoiler_messages).to_have_count(2)
+        expect(banner).to_be_visible()
+        performance_tab.click()
+        expect(performance_panel).to_be_visible()
+        expect(banner).to_be_visible()
+
         shard_manifest = json.loads(
             (tmp_path / "posts.sqlite3.shards.json").read_text(encoding="utf-8")
         )
