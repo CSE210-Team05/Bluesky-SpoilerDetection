@@ -110,6 +110,12 @@ an operator.
 
 ### Bluesky Interface
 
+Post completion and retry require the `ClaimedPost.attempt_count` captured at
+claim time and an unexpired lease. Matching worker IDs alone cannot authorize
+completion: a reclaimed lease may belong to a newer attempt under the same ID.
+The handoff adapter carries the captured count through asynchronous persistence.
+Logical job IDs and the existing database schema remain unchanged.
+
 `Bluesky_interface/post_fetcher_interface.py` is the boundary between fetched
 Bluesky data and the rest of the application. It is responsible for placing
 accepted post-create events onto the durable post queue without exposing the
@@ -171,6 +177,12 @@ continues rather than creating an empty parallel queue.
 
 SQLite runs in WAL mode on a local disk. Queue operations use short
 transactions, a busy timeout, indexed job states, and expiring worker leases.
+Each writing queue instance retains an idle WAL connection so closing a short
+operation does not checkpoint the entire WAL. Operation connections use `FULL`
+synchronization; the anchor holds no transaction or reader lock. Queue and
+sharded-facade `close()` methods release these process-local anchors before
+rectification. Read-only `migrate=False` adapters open no anchors.
+
 The reader inserts accepted post jobs and advances its stored stream cursor in
 the same transaction so it cannot checkpoint past work that was not durably
 queued.
@@ -190,7 +202,7 @@ load balancer or separately deployed service. Each worker has an independent
 adapter and asynchronous result writer. SQLite arbitrates competing claims.
 
 `spoiler_interface/spoiler_core/spoiler_detector.py` contains the detection
-logic as `isSpoiler(item) -> (id, bool)`. It has no queue, transaction, retry,
+logic as `isSpoiler(item, detector) -> (id, bool)`. It has no queue, transaction, retry,
 or label-database responsibilities. Multiple detector worker processes may
 classify in parallel. Their bounded in-process result buffers let
 classification continue while a background writer performs database I/O. A
@@ -198,10 +210,11 @@ negative result is acknowledged and discarded. A positive result is
 acknowledged only after its label job has been durably enqueued. A full result
 buffer applies backpressure instead of allowing unbounded memory or leases.
 
-The first-pass implementation runs in throughput mode: detection returns
-positive immediately for every post so queue and publisher capacity can be
-measured without classification cost. Real spoiler logic will replace this
-early return later.
+`isSpoiler` delegates record-text classification to `KeywordSpoilerDetector.detect`.
+The detector performs literal, case-insensitive whole-word matching against
+configured tags. Matching any tag produces a positive decision; no match
+produces a negative decision. Classification remains pure, while the enclosing
+interface owns the durable handoff and source acknowledgement described above.
 
 The term *detector* is used here instead of *labeler* to distinguish content
 classification from the AT Protocol labeling service that publishes labels.
@@ -254,6 +267,23 @@ action.
 The publisher acknowledges a job only after the publish operation succeeds. It
 must be idempotent because a crash or timeout can cause a successfully
 published job to be delivered again.
+
+Publication goes through a `LabelClient`. The development client prints and
+acknowledges. The live client sends Ozone's `tools.ozone.moderation.emitEvent`
+through the labeler account's PDS with the label job ID as `externalId`, so a
+redelivered job is answered with `DuplicateExternalId` and acknowledged
+without a second moderation event. Clients raise classified failures:
+transient errors are retried with backoff and dead-lettered after a bounded
+number of attempts, permanent rejections are dead-lettered immediately, and
+rate limits defer work without spending attempts.
+
+Authentication, permission, endpoint, and login-rate failures belong to the
+publisher rather than to any job. The publisher releases its work and exits
+with a dedicated status; the coordinator stops the publisher pool without
+restarting it, while the reader and detectors keep running and the label
+queue buffers. Live mode keeps the publisher pool and claimed batch small so
+logins stay within the account's limits and every claimed job can finish
+inside its lease.
 
 ### Metrics and Dashboard
 
@@ -381,9 +411,10 @@ claim duration remains separate as a database-contention diagnostic.
 - Define the complete post-job and label-job schemas. The label job must include
   the post AT URI, CID, and label value.
 - Define cursor storage and active-reader failover or leader election.
-- Define retry limits and dead-letter handling for detection and publication.
-- Choose the persistent idempotency key for publication, likely the combination
-  of post URI, CID, and label value.
-- Define how completed or failed label publications are recorded.
+- Define retry limits and dead-letter handling for detection. Publication
+  uses bounded backoff and dead-letters permanent rejections (see
+  `documentation/operations.md`).
+- Define an operator path to inspect and requeue dead label jobs.
+- Define the operator correction (negation) command for incorrect labels.
 - Establish measured SQLite queue-depth, lock-wait, and write-latency thresholds
   that would trigger migration to an external queue broker.

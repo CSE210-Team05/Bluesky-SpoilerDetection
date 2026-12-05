@@ -248,6 +248,16 @@ function renderConfiguration(configuration) {
   byId("detector-version").textContent = configuration.detector_version;
 }
 
+function renderSupervision(supervision) {
+  const publishers = (supervision || {}).publishers || {};
+  const banner = byId("publisher-halt");
+  const halted = publishers.state === "halted";
+  banner.hidden = !halted;
+  byId("publisher-halt-reason").textContent = halted
+    ? `${publishers.component || "Publisher"} exited (${publishers.exit_code}): ${publishers.reason || "unknown reason"}.`
+    : "";
+}
+
 function render(data) {
   lastSuccessfulAt = Date.now();
   lastConnectionError = null;
@@ -267,6 +277,7 @@ function render(data) {
   renderConfiguration(data.configuration);
   renderTotals(data.totals);
   renderWorkers(data.workers || {});
+  renderSupervision(data.supervision);
   renderHealth(data.stream || {}, new Date(data.generated_at), data.queues);
   byId("error").hidden = true;
 }

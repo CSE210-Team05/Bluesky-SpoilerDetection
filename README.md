@@ -19,8 +19,10 @@ reader -> SQLite post queue -> detector workers -> SQLite label queue -> publish
 
 The live reader rotates across Bluesky's public Jetstream JSON WebSockets and
 asks each server for `app.bsky.feed.post` events only. JSON Lines replay remains
-available for development, and the publisher is deliberately dry-run-only until
-a real AT Protocol labeling client and credentials are configured.
+available for development. Publishers run in dry-run mode by default; setting
+`publishers.dry_run` to `false` publishes through an Ozone labeler using
+credentials from the environment (see
+[Live label publishing](documentation/operations.md#live-label-publishing)).
 
 ## Try the pipeline locally
 
@@ -64,7 +66,7 @@ for both queues to drain and shuts the remaining components down. Without
 the cursor stored in the post database after a reconnect or restart.
 
 Worker counts, database locations, metrics settings, restart limits, and the
-temporary dry-run publisher setting live in `config/pipeline.json`. Stop the
+publisher mode live in `config/pipeline.json`. Stop the
 whole process group with `Ctrl-C`; individual failed workers are restarted up
 to the configured limit.
 
@@ -175,6 +177,10 @@ python -m pytest tests/e2e --browser chromium --tracing=retain-on-failure
 The coverage gate fails below the repository threshold and publishes HTML/XML
 reports. The performance test drives durable events through both SQLite queues,
 enforces `config/performance.json`, and publishes JSON plus `cProfile` output.
+Benchmark version 2 uses input that matches the configured benchmark tag, so
+every event is positive through real keyword classification. Its all-positive
+workload exercises the complete durable label and publisher path; production
+classification uses the configured tags and can return negative decisions.
 MkDocs renders the repository documentation in strict mode. The E2E test
 launches the real coordinator with a temporary replay stream and
 uses Chromium to verify that an event reaches the rendered dashboard after
@@ -202,6 +208,13 @@ gate` status aggregates every job for branch protection.
 - The label queue is deterministically sharded according to
   `databases.label_shards`; changing the count rectifies its backlog and
   published-label history before publishers start.
-- The detector is currently in throughput mode and returns positive immediately
-  for every post. The keyword implementation remains present but bypassed.
-- Live Bluesky label publication remains an explicit integration task.
+- `KeywordSpoilerDetector.detect`, called by `isSpoiler`, performs literal,
+  case-insensitive whole-word matching against configured spoiler tags.
+  Matching posts produce positive decisions; unmatched posts produce negatives
+  and create no label job.
+- Live label publication goes through Ozone's `emitEvent` with the label job
+  ID as `externalId`. A hosted labeler and real-publication evidence are still
+  required before it is enabled (issue #5).
+- Labeler authentication, permission, or login-rate failures halt only the
+  publishers; the reader and detectors keep buffering into the label queue and
+  the dashboard shows why publishing stopped.
