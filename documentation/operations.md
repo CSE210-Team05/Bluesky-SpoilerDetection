@@ -150,6 +150,9 @@ Recent spoiler messages are served through the local `/metrics` endpoint.
 They are not included in the static documentation site.
 ## Live label publishing
 
+For access, a safe one-post replay, verification, and correction, see the
+[Ozone operator runbook](ozone-operator-runbook.md).
+
 A controlled real-service test is recorded in [Ozone publication evidence](ozone-publication-evidence.md).
 
 Publishers run in dry-run mode by default (`publishers.dry_run: true` or
