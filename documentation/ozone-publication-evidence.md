@@ -67,10 +67,16 @@ After the lease expired, the test started the normal `label_publisher.publisher`
 
 The first process was stopped at a test-injected point; the replacement was the normal publisher worker. The replacement worker did not report the underlying Ozone response code, and the test did not inspect the subscription stream. The unchanged public record is evidence of the observed result, not proof about every possible crash or concurrent delivery.
 
+## Operator correction on 2026-12-05
+
+The operator corrected the label on the [restart-test post](https://bsky.app/profile/raulrazo.bsky.social/post/3n3xh3pccl22q) using Ozone's **Take Action** panel. The existing `spoiler` chip was deselected in the **Label** action and submitted. Ozone's moderation history showed `Removed: spoiler`.
+
+A public `com.atproto.label.queryLabels` response for the expected source DID, post URI, and CID contained one `spoiler` record with `neg: true`, created at `2026-12-06T00:03:36.855Z`. The operator then confirmed that the warning was absent when viewing the post from a separate subscribed Bluesky account. This is evidence of the UI correction path for this controlled post, not an automated test of correction or a correction command.
+
 ## Scope and remaining checks
 
 The replay exercised the reader, detector, queues, publisher worker, integrated
 PDS-proxied client, and Ozone. The input was a file, so this test did not
-exercise live Jetstream ingestion. Removing an incorrect label remains a
-separate check for issue #5. The subscriber display was confirmed by the
-operator; the public query above verifies the service label fields separately.
+exercise live Jetstream ingestion. Subscriber display and the correction's
+visible effect were confirmed by the operator; the public queries above verify
+the service label fields separately.
