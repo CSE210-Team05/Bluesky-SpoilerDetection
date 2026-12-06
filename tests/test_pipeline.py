@@ -335,10 +335,14 @@ def test_label_database_rectification_preserves_backlog_and_publication_history(
         assert legacy.acknowledge(
             delivery.job.job_id,
             "completed-publisher",
+            claim_token=delivery.claim_token,
             now=31.0,
         )
     assert len(legacy.claim("stopped-publisher", limit=1, now=32.0)) == 1
     legacy.close()
+    # Rectification must accept a database from before claim tokens existed.
+    with sqlite3.connect(legacy_database) as connection:
+        connection.execute("ALTER TABLE label_jobs DROP COLUMN claim_token")
 
     four_shards = rectify_label_shards(legacy_database, 4)
     sharded = ShardedLabelQueue(four_shards, migrate=False)
@@ -1020,9 +1024,9 @@ def test_queue_metrics_report_busy_workers_and_completion_traversal(
         pipeline_started_at=190.0,
     )
     assert labels.enqueue(label, now=200.0)
-    assert len(labels.claim("publisher-a", now=203.0)) == 1
+    claimed_label = labels.claim("publisher-a", now=203.0)[0]
     assert labels.metrics(window_seconds=60, now=203.0)["busy_workers"] == 1
-    assert labels.acknowledge(label.job_id, "publisher-a", now=209.0)
+    assert labels.acknowledge(label.job_id, "publisher-a", claim_token=claimed_label.claim_token, now=209.0)
     label_metrics = labels.metrics(window_seconds=60, now=209.0)
 
     assert post_metrics["busy_workers"] == 0
@@ -1478,7 +1482,7 @@ def test_recent_spoilers_only_includes_published_jobs(tmp_path: Path) -> None:
         assert claimed[0].job.text == job.text
         assert labels.recent_spoilers() == []
 
-        assert labels.acknowledge(job.job_id, "publisher-a")
+        assert labels.acknowledge(job.job_id, "publisher-a", claim_token=claimed[0].claim_token)
 
         recent = labels.recent_spoilers()
         assert len(recent) == 1
@@ -1503,9 +1507,9 @@ def test_recent_spoilers_are_ordered_and_limited(tmp_path: Path) -> None:
             )
 
             assert labels.enqueue(job, now=timestamp)
-            assert len(labels.claim("publisher-a", now=timestamp + 1)) == 1
+            claimed = labels.claim("publisher-a", now=timestamp + 1)[0]
             assert labels.acknowledge(
-                job.job_id, "publisher-a", now=timestamp + 2,
+                job.job_id, "publisher-a", claim_token=claimed.claim_token, now=timestamp + 2,
             )
 
         recent = labels.recent_spoilers()
@@ -1531,8 +1535,8 @@ def test_recent_spoilers_survive_reopening(tmp_path: Path) -> None:
         )
 
         assert labels.enqueue(job)
-        assert len(labels.claim("publisher-a")) == 1
-        assert labels.acknowledge(job.job_id, "publisher-a")
+        claimed = labels.claim("publisher-a")[0]
+        assert labels.acknowledge(job.job_id, "publisher-a", claim_token=claimed.claim_token)
 
     with closing(LabelQueue(database, migrate=False)) as reopened:
         recent = reopened.recent_spoilers()
@@ -1580,9 +1584,9 @@ def test_recent_spoilers_survive_shard_rectification(tmp_path: Path) -> None:
             )
 
             assert labels.enqueue(job, now=timestamp)
-            assert len(labels.claim("publisher-a", now=timestamp + 1)) == 1
+            claimed = labels.claim("publisher-a", now=timestamp + 1)[0]
             assert labels.acknowledge(
-                job.job_id, "publisher-a", now=timestamp + 2,
+                job.job_id, "publisher-a", claim_token=claimed.claim_token, now=timestamp + 2,
             )
 
         expected = labels.recent_spoilers()
@@ -1620,8 +1624,8 @@ def test_metrics_snapshot_includes_recent_spoilers(tmp_path: Path) -> None:
         )
 
         assert labels.enqueue(job)
-        assert len(labels.claim("publisher-a")) == 1
-        assert labels.acknowledge(job.job_id, "publisher-a")
+        claimed = labels.claim("publisher-a")[0]
+        assert labels.acknowledge(job.job_id, "publisher-a", claim_token=claimed.claim_token)
 
         snapshot = build_snapshot(posts, labels, config)
 

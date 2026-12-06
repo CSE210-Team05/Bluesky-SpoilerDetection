@@ -301,7 +301,16 @@ rather than a protocol guarantee; see the
 [label specification](https://atproto.com/specs/label) for how `cts`
 resolves conflicting labels.
 
-Within this pipeline the lease guard prevents that race: a publisher defers,
-rather than sends, any claimed job whose worst-case publish time would
-outlive its lease, because an expired lease lets another publisher claim and
-send the same job.
+The publisher defers a claimed job when its configured worst-case publication
+budget would outlive the lease. This reduces overlapping sends but does not
+replace service-side idempotency. Each claim also has a fresh token. The queue
+rejects acknowledgement, retry, and dead-letter operations from an expired or
+replaced claim, including a replacement using the same worker ID. A token is
+independent of the attempt count, because some retries refund that count.
+
+The claim-token column is added automatically to existing label databases.
+Before upgrading, stop the coordinator and all older workers; do not mix old
+and new worker code against the same queue. Existing leased jobs without a
+token remain leased until they expire, or are reset to pending during shard
+rectification. The next claim gets a fresh token. Read-only metrics adapters do
+not perform this migration. Do not delete queue databases to perform an upgrade.

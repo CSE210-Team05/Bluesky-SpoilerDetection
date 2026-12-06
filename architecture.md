@@ -274,7 +274,10 @@ action.
 
 The publisher acknowledges a job only after the publish operation succeeds. It
 must be idempotent because a crash or timeout can cause a successfully
-published job to be delivered again.
+published job to be delivered again. Each label claim carries a fresh token;
+acknowledgement, retry, and dead-letter operations require that token and reject
+expired or replaced claims. The token is independent of the retry attempt count,
+which can be refunded for a rate limit.
 
 Publication goes through a `LabelClient`. The development client prints and
 acknowledges. The live client sends Ozone's `tools.ozone.moderation.emitEvent`

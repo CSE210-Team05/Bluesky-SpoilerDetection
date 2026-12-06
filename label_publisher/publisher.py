@@ -73,15 +73,18 @@ def _defer(
     delay_seconds: float,
 ) -> int:
     """Release leased jobs without charging an attempt."""
+    deferred = 0
     for delivery in deliveries:
-        queue.retry(
+        if queue.retry(
             delivery.job.job_id,
             worker_id,
             reason,
+            claim_token=delivery.claim_token,
             delay_seconds=delay_seconds,
             count_attempt=False,
-        )
-    return len(deliveries)
+        ):
+            deferred += 1
+    return deferred
 
 
 def process_once(
@@ -126,7 +129,7 @@ def process_once(
             break
         try:
             client.publish(job)
-            if not queue.acknowledge(job.job_id, worker_id):
+            if not queue.acknowledge(job.job_id, worker_id, claim_token=delivery.claim_token):
                 raise RuntimeError("label lease was lost before acknowledgement")
             counts["published"] += 1
         except PublisherHalt as halt:
@@ -149,6 +152,7 @@ def process_once(
                 job.job_id,
                 worker_id,
                 str(error),
+                claim_token=delivery.claim_token,
                 delay_seconds=delay,
                 max_attempts=max_attempts,
             )
@@ -157,14 +161,15 @@ def process_once(
             counts["pause_seconds"] = delay
             break
         except PermanentPublicationError as error:
-            queue.dead_letter(job.job_id, worker_id, str(error))
+            if queue.dead_letter(job.job_id, worker_id, str(error), claim_token=delivery.claim_token):
+                counts["dead_lettered"] += 1
             counts["failed"] += 1
-            counts["dead_lettered"] += 1
         except Exception as error:
             queue.retry(
                 job.job_id,
                 worker_id,
                 str(error),
+                claim_token=delivery.claim_token,
                 delay_seconds=retry_delay_seconds,
                 max_attempts=max_attempts,
             )

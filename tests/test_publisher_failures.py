@@ -176,6 +176,32 @@ def test_halt_releases_the_batch_and_propagates(tmp_path: Path) -> None:
     assert queue.metrics()["dead"] == 0
 
 
+@pytest.mark.parametrize("outcome", ["success", "rate_limit", "permanent"])
+def test_stale_publisher_cannot_change_reclaimed_same_worker_job(
+    tmp_path: Path, outcome: str
+) -> None:
+    queue, jobs = _queue(tmp_path, 1)
+
+    class ReclaimingClient:
+        replacement = None
+
+        def publish(self, _job: LabelJob) -> None:
+            self.replacement = queue.claim("publisher", lease_seconds=60, now=time.time() + 2)[0]
+            if outcome == "rate_limit":
+                raise RateLimitedPublicationError("limited", retry_after_seconds=1)
+            if outcome == "permanent":
+                raise PermanentPublicationError("rejected")
+
+    client = ReclaimingClient()
+    counts = publisher.process_once(queue, client, "publisher", batch_size=1, lease_seconds=1)
+    assert client.replacement is not None
+    assert counts["published"] == 0
+    assert counts["dead_lettered"] == 0
+    assert counts["deferred"] == 0
+    assert queue.metrics()["leased"] == 1
+    assert queue.acknowledge(jobs[0].job_id, "publisher", claim_token=client.replacement.claim_token)
+
+
 class SlowClient:
     def __init__(self, seconds: float, *, competitor: LabelQueue | None = None):
         self.seconds = seconds

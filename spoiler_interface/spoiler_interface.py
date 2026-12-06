@@ -65,6 +65,7 @@ class ClaimedLabel:
     job: LabelJob
     attempt_count: int
     lease_until: float
+    claim_token: str
 
 
 class LabelQueue:
@@ -138,6 +139,7 @@ class LabelQueue:
                     available_at REAL NOT NULL,
                     lease_until REAL,
                     leased_by TEXT,
+                    claim_token TEXT,
                     attempt_count INTEGER NOT NULL DEFAULT 0,
                     last_error TEXT,
                     UNIQUE(post_uri, post_cid, label_value)
@@ -210,6 +212,8 @@ class LabelQueue:
 
             if "text" not in job_columns:
                 connection.execute("ALTER TABLE label_jobs ADD COLUMN text TEXT")
+            if "claim_token" not in job_columns:
+                connection.execute("ALTER TABLE label_jobs ADD COLUMN claim_token TEXT")
 
             metric_columns = {
                 str(row["name"])
@@ -328,10 +332,10 @@ class LabelQueue:
                         f"""
                         UPDATE label_jobs
                         SET status = 'leased', leased_by = ?, lease_until = ?,
-                            attempt_count = attempt_count + 1
+                            claim_token = ?, attempt_count = attempt_count + 1
                         WHERE job_id IN ({placeholders})
                         """,
-                        (worker_id, lease_until, *job_ids),
+                        (worker_id, lease_until, uuid4().hex, *job_ids),
                     )
                     rows = connection.execute(
                         f"SELECT * FROM label_jobs WHERE job_id IN ({placeholders}) "
@@ -369,11 +373,14 @@ class LabelQueue:
                 job=self._row_to_job(row),
                 attempt_count=int(row["attempt_count"]),
                 lease_until=float(row["lease_until"]),
+                claim_token=str(row["claim_token"]),
             )
             for row in rows
         ]
 
-    def acknowledge(self, job_id: str, worker_id: str, *, now: float | None = None) -> bool:
+    def acknowledge(
+        self, job_id: str, worker_id: str, *, claim_token: str, now: float | None = None
+    ) -> bool:
         timestamp = time.time() if now is None else now
         with self._connect() as connection:
             self._begin(connection)
@@ -384,8 +391,9 @@ class LabelQueue:
                            pipeline_started_at, text
                     FROM label_jobs
                     WHERE job_id = ? AND status = 'leased' AND leased_by = ?
+                      AND claim_token = ? AND lease_until > ?
                     """,
-                    (job_id, worker_id),
+                    (job_id, worker_id, claim_token, timestamp),
                 ).fetchone()
                 acknowledged = row is not None
                 if acknowledged:
@@ -450,6 +458,7 @@ class LabelQueue:
         worker_id: str,
         error: str,
         *,
+        claim_token: str,
         delay_seconds: float = 5.0,
         max_attempts: int = 5,
         count_attempt: bool = True,
@@ -465,6 +474,7 @@ class LabelQueue:
             job_id,
             worker_id,
             error,
+            claim_token=claim_token,
             delay_seconds=delay_seconds,
             max_attempts=max_attempts if count_attempt else None,
             count_attempt=count_attempt,
@@ -477,6 +487,7 @@ class LabelQueue:
         worker_id: str,
         error: str,
         *,
+        claim_token: str,
         now: float | None = None,
     ) -> bool:
         """Immediately mark a leased job dead after a permanent failure."""
@@ -484,6 +495,7 @@ class LabelQueue:
             job_id,
             worker_id,
             error,
+            claim_token=claim_token,
             delay_seconds=0.0,
             max_attempts=0,
             count_attempt=True,
@@ -496,6 +508,7 @@ class LabelQueue:
         worker_id: str,
         error: str,
         *,
+        claim_token: str,
         delay_seconds: float,
         max_attempts: int | None,
         count_attempt: bool,
@@ -509,8 +522,9 @@ class LabelQueue:
                     """
                     SELECT attempt_count FROM label_jobs
                     WHERE job_id = ? AND status = 'leased' AND leased_by = ?
+                      AND claim_token = ? AND lease_until > ?
                     """,
-                    (job_id, worker_id),
+                    (job_id, worker_id, claim_token, timestamp),
                 ).fetchone()
                 if row is None:
                     connection.rollback()
@@ -522,7 +536,7 @@ class LabelQueue:
                 connection.execute(
                     """
                     UPDATE label_jobs SET status = ?, available_at = ?,
-                        lease_until = NULL, leased_by = NULL, last_error = ?,
+                        lease_until = NULL, leased_by = NULL, claim_token = NULL, last_error = ?,
                         attempt_count = MAX(0, attempt_count - ?)
                     WHERE job_id = ?
                     """,
@@ -1005,9 +1019,12 @@ class ShardedLabelQueue:
         job_id: str,
         worker_id: str,
         *,
+        claim_token: str,
         now: float | None = None,
     ) -> bool:
-        return self._shard_for_job_id(job_id).acknowledge(job_id, worker_id, now=now)
+        return self._shard_for_job_id(job_id).acknowledge(
+            job_id, worker_id, claim_token=claim_token, now=now
+        )
 
     def retry(
         self,
@@ -1015,6 +1032,7 @@ class ShardedLabelQueue:
         worker_id: str,
         error: str,
         *,
+        claim_token: str,
         delay_seconds: float = 5.0,
         max_attempts: int = 5,
         count_attempt: bool = True,
@@ -1024,6 +1042,7 @@ class ShardedLabelQueue:
             job_id,
             worker_id,
             error,
+            claim_token=claim_token,
             delay_seconds=delay_seconds,
             max_attempts=max_attempts,
             count_attempt=count_attempt,
@@ -1038,16 +1057,18 @@ class ShardedLabelQueue:
             key=lambda row: (float(row["published_at"]), str(row["job_id"])),
             reverse=True,
         )[:LabelQueue.RECENT_SPOILER_LIMIT]
+
     def dead_letter(
         self,
         job_id: str,
         worker_id: str,
         error: str,
         *,
+        claim_token: str,
         now: float | None = None,
     ) -> bool:
         return self._shard_for_job_id(job_id).dead_letter(
-            job_id, worker_id, error, now=now
+            job_id, worker_id, error, claim_token=claim_token, now=now
         )
 
     def metrics(

@@ -78,8 +78,11 @@ behavior to the owning interface and exercise it through that public API.
   into the label queue. Do not make halted publishers restart or re-login in
   a loop.
 - Live publishing keeps `live.batch_size` x worst-case publish time inside
-  `lease_seconds`: `acknowledge()` only fails after another worker re-claims
-  an expired lease, which would send the same label twice.
+  `lease_seconds` to reduce the risk of overlapping publication attempts.
+- Label queue acknowledgement, retry, and dead-letter operations require the
+  `claim_token` returned with the claimed job and reject expired or replaced
+  leases. Each claim receives a fresh token even when an attempt is refunded;
+  callers must forward the original token rather than fetching a newer one.
 - Retries and expired leases must not create a second logical job.
 - `PostQueue.acknowledge` and `PostQueue.retry` require the `attempt_count`
   captured in `ClaimedPost`. They reject expired or replaced claims, including
@@ -104,6 +107,10 @@ behavior to the owning interface and exercise it through that public API.
 - Schema changes must migrate existing databases and remain compatible with
   rectification from an older generation. Metrics readers use `migrate=False`
   and must never perform schema writes.
+- The label claim-token migration must preserve existing jobs, counters, and
+  publication history. Stop older workers before upgrading. Legacy leases
+  without a token remain leased until expiry or startup rectification; a new
+  claim receives a fresh token.
 - The publisher accepts only an HTTPS PDS origin without credentials or a path,
   query, or fragment, and does not follow HTTP redirects.
 - Labeler credentials come only from `SPOILER_LABELER_IDENTIFIER` and
