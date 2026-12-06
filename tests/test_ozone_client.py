@@ -1,16 +1,20 @@
 """Ozone label client: payloads, sessions, failure classes, and secret hygiene.
 
-Every test uses an in-memory transport; nothing here opens a socket.
+HTTP transport tests use simulated handlers; nothing here opens a socket.
 """
 
 from __future__ import annotations
 
 from email.utils import format_datetime
+from email.message import Message
 from datetime import datetime, timezone
 import io
 import json
 from typing import Any, Mapping
+from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
+from urllib.request import HTTPSHandler
+from urllib.response import addinfourl
 
 import pytest
 
@@ -294,13 +298,20 @@ def test_relogin_inside_login_interval_is_deferred_without_a_request() -> None:
         (_error(501, "MethodNotImplemented"), PermanentPublicationError),
         (_error(400, "InvalidRequest", "Invalid subject type"), PermanentPublicationError),
         (_error(413, "PayloadTooLarge"), PermanentPublicationError),
-        (HttpResponse(302, {}, b""), TransientPublicationError),
     ],
 )
 def test_emit_failure_classes(response: HttpResponse, expected: type[Exception]) -> None:
     transport = ScriptedTransport({CREATE: [_session()], EMIT: [response]})
     with pytest.raises(expected):
         _client(transport).publish(_job())
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_redirected_publish_halts_to_preserve_queued_work(status: int) -> None:
+    transport = ScriptedTransport({CREATE: [_session()], EMIT: [HttpResponse(status, {}, b"")]})
+    with pytest.raises(PublisherHalt) as raised:
+        _client(transport).publish(_job())
+    assert raised.value.exit_code == EXIT_LABELER_REJECTED
 
 
 @pytest.mark.parametrize("status", [401, 403, 404])
@@ -432,6 +443,60 @@ def test_settings_validation_rejects_placeholders_and_unsafe_values() -> None:
     assert SETTINGS.worst_case_publish_seconds == 4 * SETTINGS.request_timeout_seconds
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://pds.example.test",
+        "https://user:secret@pds.example.test",
+        "https://pds.example.test/path",
+        "https://pds.example.test?token=secret",
+        "https://pds.example.test#fragment",
+        "https://pds.example.test?",
+        "https://pds.example.test#",
+        "https://pds.example.test:invalid",
+        "https://pds.example.test:99999",
+        "https://pds.example.test ",
+    ],
+)
+def test_pds_url_rejects_non_origin_values(url: str) -> None:
+    with pytest.raises(ValueError, match="pds_url"):
+        LiveLabelerSettings(pds_url=url, labeler_did=BOT_DID).validate()
+
+
+@pytest.mark.parametrize("url", ["https://pds.example.test", "https://pds.example.test/", "https://pds.example.test:8443"])
+def test_pds_url_accepts_https_origins(url: str) -> None:
+    LiveLabelerSettings(pds_url=url, labeler_did=BOT_DID).validate()
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("target", ["https://other.example.test/collect", "http://other.example.test/collect"])
+def test_urllib_transport_does_not_follow_authenticated_redirects(
+    monkeypatch: pytest.MonkeyPatch, status: int, target: str
+) -> None:
+    requests = []
+
+    def simulated_https(_handler: Any, request: Any) -> Any:
+        requests.append((request.full_url, request.get_header("Authorization")))
+        headers = Message()
+        if len(requests) == 1:
+            headers["Location"] = target
+            response = addinfourl(io.BytesIO(b""), headers, request.full_url, status)
+        else:
+            response = addinfourl(io.BytesIO(b"unexpected"), headers, request.full_url, 200)
+        response.msg = "test response"
+        return response
+
+    monkeypatch.setattr(HTTPSHandler, "https_open", simulated_https)
+    response = UrllibTransport().post(
+        "https://pds.example.test/xrpc/test",
+        headers={"Authorization": "Bearer sentinel"},
+        body=b"{}",
+        timeout=1,
+    )
+    assert response.status == status
+    assert requests == [("https://pds.example.test/xrpc/test", "Bearer sentinel")]
+
+
 def test_client_requires_credentials() -> None:
     with pytest.raises(ValueError):
         OzoneLabelClient(SETTINGS, identifier="", password=PASSWORD, transport=ScriptedTransport())
@@ -478,7 +543,7 @@ def test_urllib_transport_maps_responses_without_network(monkeypatch: pytest.Mon
         captured["authorization"] = request.get_header("Authorization")
         return _Response(b'{"ok":true}')
 
-    monkeypatch.setattr(ozone_client, "urlopen", fake_urlopen)
+    monkeypatch.setattr(ozone_client, "build_opener", lambda *_args: SimpleNamespace(open=fake_urlopen))
     response = UrllibTransport().post(
         "https://pds.example.test/xrpc/x", headers={"Authorization": "Bearer t"}, body=b"{}", timeout=3.0
     )
@@ -501,7 +566,7 @@ def test_urllib_transport_returns_http_errors_and_raises_transport_errors(
             request.full_url, 429, "Too Many Requests", {"Retry-After": "5"}, io.BytesIO(b'{"error":"RateLimitExceeded"}')
         )
 
-    monkeypatch.setattr(ozone_client, "urlopen", http_error)
+    monkeypatch.setattr(ozone_client, "build_opener", lambda *_args: SimpleNamespace(open=http_error))
     response = UrllibTransport().post("https://pds.example.test/xrpc/x", headers={}, body=b"", timeout=1)
     assert response.status == 429
     assert response.headers["retry-after"] == "5"
@@ -510,6 +575,6 @@ def test_urllib_transport_returns_http_errors_and_raises_transport_errors(
     def unreachable(_request: Any, timeout: float) -> Any:
         raise URLError("Name or service not known")
 
-    monkeypatch.setattr(ozone_client, "urlopen", unreachable)
+    monkeypatch.setattr(ozone_client, "build_opener", lambda *_args: SimpleNamespace(open=unreachable))
     with pytest.raises(TransportError, match="Name or service not known"):
         UrllibTransport().post("https://pds.example.test/xrpc/x", headers={}, body=b"", timeout=1)

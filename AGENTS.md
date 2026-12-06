@@ -104,6 +104,8 @@ behavior to the owning interface and exercise it through that public API.
 - Schema changes must migrate existing databases and remain compatible with
   rectification from an older generation. Metrics readers use `migrate=False`
   and must never perform schema writes.
+- The publisher accepts only an HTTPS PDS origin without credentials or a path,
+  query, or fragment, and does not follow HTTP redirects.
 - Labeler credentials come only from `SPOILER_LABELER_IDENTIFIER` and
   `SPOILER_LABELER_APP_PASSWORD`. Never commit, log, or pass them on command
   lines; error text from the service is redacted before it is printed or

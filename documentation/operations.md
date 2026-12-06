@@ -214,7 +214,8 @@ the account password:
 Before starting any process, the coordinator rejects:
 
 - a missing `live` block, a placeholder or non-`did:plc`/`did:web` labeler DID,
-  or a PDS URL that is not `https://`;
+  or a PDS URL that is not an HTTPS origin without credentials, a path, query,
+  or fragment;
 - a label value in `config/spoiler_tags.json` that does not match `^[a-z-]+$`
   or exceeds 128 bytes;
 - more publishers than `live.max_workers` (default 1). Every publisher logs in
@@ -229,12 +230,17 @@ Before starting any process, the coordinator rejects:
 
 ### Failure handling
 
+The HTTP client does not follow redirects, so it never forwards a session
+credential to a redirected URL. Configure the account's actual HTTPS PDS origin;
+redirect responses are handled as failures rather than followed.
+
 Errors are matched by the XRPC `error` name first and the HTTP status second;
 message text is never used for classification.
 
 | Response | Queue effect |
 | --- | --- |
 | 2xx | Acknowledge |
+| 3xx redirect | Publisher halt, exit code 78; do not follow the redirect |
 | `DuplicateExternalId` | Already published by an earlier attempt whose response was lost: acknowledge |
 | `ExpiredToken` | Refresh the session once and resend |
 | 429 | Defer the batch after `Retry-After` (capped at `retry_max_seconds`) **without** spending attempts; the worker pauses |

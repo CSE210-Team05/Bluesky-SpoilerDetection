@@ -32,7 +32,7 @@ import time
 from typing import Any, Callable, Mapping, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from label_publisher.errors import (
     EXIT_LABELER_REJECTED,
@@ -88,6 +88,13 @@ class HttpTransport(Protocol):
     ) -> HttpResponse: ...
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    """Return redirect responses without forwarding credentials to another URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class UrllibTransport:
     """Standard-library HTTPS transport; every HTTP status becomes a response."""
 
@@ -101,7 +108,7 @@ class UrllibTransport:
     ) -> HttpResponse:
         request = Request(url, data=body, headers=dict(headers), method="POST")
         try:
-            with urlopen(request, timeout=timeout) as response:  # nosec B310 - https enforced by settings
+            with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
                 return HttpResponse(
                     status=int(response.status),
                     headers={key.lower(): value for key, value in response.headers.items()},
@@ -154,9 +161,25 @@ class LiveLabelerSettings:
         return settings
 
     def validate(self) -> None:
-        parts = urlsplit(self.pds_url)
-        if parts.scheme != "https" or not parts.netloc or "REPLACE" in self.pds_url.upper():
-            raise ValueError("publishers.live.pds_url must be the labeler account's https:// PDS URL")
+        try:
+            parts = urlsplit(self.pds_url)
+            # Accessing port validates its syntax and range.
+            _port = parts.port
+            valid_origin = (
+                parts.scheme == "https"
+                and bool(parts.hostname)
+                and parts.username is None
+                and parts.password is None
+                and parts.path in ("", "/")
+                and "?" not in self.pds_url
+                and "#" not in self.pds_url
+                and not any(char.isspace() for char in self.pds_url)
+                and "REPLACE" not in self.pds_url.upper()
+            )
+        except ValueError:
+            valid_origin = False
+        if not valid_origin:
+            raise ValueError("publishers.live.pds_url must be an https:// PDS origin without credentials or a path")
         if not _DID_PATTERN.match(self.labeler_did) or "REPLACE" in self.labeler_did.upper():
             raise ValueError("publishers.live.labeler_did must be the Ozone service did:plc or did:web")
         if not _SERVICE_ID_PATTERN.match(self.service_id):
@@ -436,6 +459,8 @@ class OzoneLabelClient:
         status = response.status
         if 200 <= status < 300:
             return
+        if 300 <= status < 400:
+            raise PublisherHalt(EXIT_LABELER_REJECTED, self._describe(EMIT_EVENT, response))
         if name == "DuplicateExternalId":
             # Ozone already recorded this job's label event: an earlier
             # response was lost. Acknowledging is correct and idempotent.
