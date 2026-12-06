@@ -148,3 +148,169 @@ for publication idempotency.
 
 Recent spoiler messages are served through the local `/metrics` endpoint.
 They are not included in the static documentation site.
+## Live label publishing
+
+For access, a safe one-post replay, verification, and correction, see the
+[Ozone operator runbook](ozone-operator-runbook.md).
+
+A controlled real-service test is recorded in [Ozone publication evidence](ozone-publication-evidence.md).
+
+Publishers run in dry-run mode by default (`publishers.dry_run: true` or
+omitted): they print each label and acknowledge it without contacting Bluesky.
+The setting must be a boolean. Setting
+`dry_run` to `false` publishes through an [Ozone](https://atproto.com/guides/using-ozone)
+labeler. The hosted labeler itself (account, service DID, signing key,
+`spoiler` definition) is described in [MVP spoiler label](spoiler-label.md).
+
+### How a label is published
+
+Each publisher logs in to the **labeler bot account's PDS** with
+`com.atproto.server.createSession` and sends
+`tools.ozone.moderation.emitEvent` to that PDS with the header
+`atproto-proxy: <labeler_did>#atproto_labeler`, so the PDS forwards the call
+to Ozone with a service-auth token ([XRPC service proxying](https://atproto.com/specs/xrpc)).
+The bot account must be an Ozone team member with the **moderator** role;
+Ozone rejects label events from triage members. The event is a
+`modEventLabel` with `createLabelVals: ["spoiler"]` on a
+`com.atproto.repo.strongRef` subject (post URI and CID), and `externalId`
+is the deterministic label job ID.
+
+### Configuration
+
+Add a `live` block under `publishers` and set `dry_run` to `false`. Only
+non-secret values belong in this file:
+
+```json
+"publishers": {
+  "workers": 1,
+  "dry_run": false,
+  "lease_seconds": 60,
+  "max_attempts": 8,
+  "retry_base_seconds": 5,
+  "retry_max_seconds": 300,
+  "live": {
+    "pds_url": "https://<labeler-account-pds>",
+    "labeler_did": "did:plc:<ozone-service-did>",
+    "service_id": "atproto_labeler",
+    "request_timeout_seconds": 10,
+    "batch_size": 1,
+    "max_workers": 1,
+    "login_min_interval_seconds": 60,
+    "mod_tool_name": "bluesky-spoiler-detection"
+  }
+}
+```
+
+Credentials come only from the environment of the coordinator process and
+are inherited by publishers. Never put them in configuration files, command
+lines, or logs. Use an [app password](https://atproto.com/specs/xrpc), not
+the account password:
+
+| Variable | Value |
+| --- | --- |
+| `SPOILER_LABELER_IDENTIFIER` | Handle or DID of the labeler bot account |
+| `SPOILER_LABELER_APP_PASSWORD` | App password of that account |
+
+Before starting any process, the coordinator rejects:
+
+- a missing `live` block, a placeholder or non-`did:plc`/`did:web` labeler DID,
+  or a PDS URL that is not an HTTPS origin without credentials, a path, query,
+  or fragment;
+- a label value in `config/spoiler_tags.json` that does not match `^[a-z-]+$`
+  or exceeds 128 bytes;
+- more publishers than `live.max_workers` (default 1). Every publisher logs in
+  separately and `createSession` is rate-limited per account, so live mode
+  uses a small pool. Because each label shard needs a publisher, also lower
+  `databases.label_shards`; startup rectification moves the backlog;
+- `live.batch_size` x worst-case publish time not shorter than
+  `lease_seconds`. One publish can take up to four requests (emit, refresh,
+  re-login, resend), each bounded by `request_timeout_seconds`. With the
+  defaults, 1 x 4 x 10 s = 40 s fits a 60 s lease;
+- missing credential variables (only their names are printed).
+
+### Failure handling
+
+The HTTP client does not follow redirects, so it never forwards a session
+credential to a redirected URL. Configure the account's actual HTTPS PDS origin;
+redirect responses are handled as failures rather than followed.
+
+Errors are matched by the XRPC `error` name first and the HTTP status second;
+message text is never used for classification.
+
+| Response | Queue effect |
+| --- | --- |
+| 2xx | Acknowledge |
+| 3xx redirect | Publisher halt, exit code 78; do not follow the redirect |
+| `DuplicateExternalId` | Already published by an earlier attempt whose response was lost: acknowledge |
+| `ExpiredToken` | Refresh the session once and resend |
+| 429 | Defer the batch after `Retry-After` (capped at `retry_max_seconds`) **without** spending attempts; the worker pauses |
+| Timeout, connection error, 500/502/503/504 | Retry with exponential backoff from `retry_base_seconds` to `retry_max_seconds`; dead-letter after `max_attempts` |
+| `SubjectHasAction`, 501, other 4xx | Dead-letter immediately; the reason is stored in `last_error` |
+| 401, 403, 404, rejected login | Publisher halt, exit code 78 |
+| 429 on `createSession` | Publisher halt, exit code 79 |
+
+A halted publisher releases its claimed jobs without spending attempts. The
+coordinator stops **only** the publisher group and does not restart it, so a
+credential problem cannot loop logins. The reader and detectors keep running
+and positive results accumulate durably in the label queue. The dashboard
+shows a **Label publishing is stopped** banner with the component, exit code,
+and reason, and the publisher's stderr contains the redacted service error.
+Fix the configuration, then restart the coordinator to resume publishing the
+backlog. A finite replay in this state exits with the halt code once detection
+has drained.
+
+Logins are additionally spaced by `live.login_min_interval_seconds`: if a
+session must be re-established sooner, the job is retried after the interval
+instead of calling `createSession` again.
+
+### Correct an incorrect label in Ozone
+
+An authorized moderator can remove a label through the Ozone web interface:
+
+1. Sign in to the Ozone service and find the affected post by its Bluesky URL
+   or AT URI. Confirm the subject and its currently applied label.
+2. Open **Take Action**, choose **Label**, and deselect the active `spoiler`
+   chip so it is no longer highlighted. Add a reason for the action if useful.
+3. Submit the action and confirm the moderation history reports `spoiler` as
+   removed. The action affects only the selected subject.
+4. Verify the service's `com.atproto.label.queryLabels` response for that post
+   and labeler DID. The tested Ozone service returned a `spoiler` record with
+   `neg: true`; a returned label record is therefore not necessarily active.
+5. Check the post from a subscribed Bluesky account with a warning preference.
+   Refresh or reopen the feed and allow time for the correction to propagate.
+
+The controlled correction and its observed subscriber result are recorded in
+[Ozone publication evidence](ozone-publication-evidence.md). This is an Ozone
+UI workflow; the publisher does not provide a correction command. Label
+removal does not erase the pipeline's published-job idempotency history.
+
+### Idempotency
+
+The label job ID is `sha256(post URI, CID, label value)`. It routes the job to
+its shard, deduplicates the label queue, is recorded in published-label
+history after acknowledgement, and is sent as Ozone's `externalId`. Ozone
+rejects a second label event with the same `externalId` for the same subject
+with `DuplicateExternalId`, which the publisher treats as success.
+
+Ozone stores labels with an upsert on `(src, uri, cid, val)`. If an identical
+label is ever re-emitted (for example through the Ozone UI, or by a racing
+request that bypassed the `externalId` check), there is still a single label,
+but it receives a **new id, `cts` timestamp, and signature** and is
+re-broadcast to subscribers. This behaviour comes from Ozone's implementation
+rather than a protocol guarantee; see the
+[label specification](https://atproto.com/specs/label) for how `cts`
+resolves conflicting labels.
+
+The publisher defers a claimed job when its configured worst-case publication
+budget would outlive the lease. This reduces overlapping sends but does not
+replace service-side idempotency. Each claim also has a fresh token. The queue
+rejects acknowledgement, retry, and dead-letter operations from an expired or
+replaced claim, including a replacement using the same worker ID. A token is
+independent of the attempt count, because some retries refund that count.
+
+The claim-token column is added automatically to existing label databases.
+Before upgrading, stop the coordinator and all older workers; do not mix old
+and new worker code against the same queue. Existing leased jobs without a
+token remain leased until they expire, or are reset to pending during shard
+rectification. The next claim gets a fresh token. Read-only metrics adapters do
+not perform this migration. Do not delete queue databases to perform an upgrade.

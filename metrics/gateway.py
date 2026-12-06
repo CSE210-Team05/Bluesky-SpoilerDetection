@@ -34,6 +34,7 @@ class SnapshotProvider:
         live_rate_window_seconds: float = 10.0,
         caught_up_lag_seconds: float = 10.0,
         minimum_refresh_seconds: float = 0.5,
+        supervisor_status: Path | None = None,
     ):
         self.post_queue = ShardedPostQueue(post_databases, migrate=False)
         self.label_queue = ShardedLabelQueue(label_databases, migrate=False)
@@ -43,6 +44,7 @@ class SnapshotProvider:
         self.publisher_workers = publisher_workers
         self.caught_up_lag_seconds = caught_up_lag_seconds
         self.minimum_refresh_seconds = minimum_refresh_seconds
+        self.supervisor_status = supervisor_status
         self.rate_tracker = LiveRateTracker(live_rate_window_seconds)
         self._lock = threading.Lock()
         self._snapshot: dict[str, Any] | None = None
@@ -84,6 +86,7 @@ class SnapshotProvider:
             caught_up_lag_seconds=self.caught_up_lag_seconds,
             detector_workers=self.detector_workers,
             publisher_workers=self.publisher_workers,
+            supervisor_status=self.supervisor_status,
             now=now,
         )
         snapshot = self.rate_tracker.update(snapshot, now=now)
@@ -303,6 +306,7 @@ def run_gateway(args: argparse.Namespace) -> int:
         publisher_workers=args.publisher_workers,
         live_rate_window_seconds=args.live_rate_window_seconds,
         caught_up_lag_seconds=args.caught_up_lag_seconds,
+        supervisor_status=getattr(args, "supervisor_status", None),
     )
     try:
         server = MetricsHTTPServer(
@@ -369,6 +373,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--publisher-workers", type=int, default=0)
     parser.add_argument("--live-rate-window-seconds", type=float, default=10.0)
     parser.add_argument("--caught-up-lag-seconds", type=float, default=10.0)
+    parser.add_argument(
+        "--supervisor-status",
+        type=Path,
+        help="coordinator-written supervision state shown on the dashboard",
+    )
     args = parser.parse_args(argv)
     try:
         return run_gateway(args)

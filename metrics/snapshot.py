@@ -27,6 +27,33 @@ def load_tag_config(path: str | Path) -> dict[str, Any]:
     }
 
 
+_SUPERVISION_FIELDS = ("state", "component", "exit_code", "reason", "halted_at")
+
+
+def load_supervisor_status(path: str | Path | None) -> dict[str, Any]:
+    """Read the coordinator's supervision state for the dashboard.
+
+    Only whitelisted, non-sensitive fields are exposed. A missing file means
+    the coordinator has not reported yet and yields an empty object.
+    """
+    if path is None:
+        return {}
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return {"publishers": {"state": "unknown"}}
+    publishers = payload.get("publishers") if isinstance(payload, dict) else None
+    if not isinstance(publishers, dict):
+        return {}
+    return {
+        "publishers": {
+            name: publishers[name] for name in _SUPERVISION_FIELDS if name in publishers
+        }
+    }
+
+
 def build_snapshot(
     post_queue: PostQueue | ShardedPostQueue,
     label_queue: LabelQueue | ShardedLabelQueue,
@@ -36,6 +63,7 @@ def build_snapshot(
     caught_up_lag_seconds: float = 10.0,
     detector_workers: int = 0,
     publisher_workers: int = 0,
+    supervisor_status: str | Path | None = None,
     now: float | None = None,
 ) -> dict[str, Any]:
     timestamp = time.time() if now is None else now
@@ -119,6 +147,7 @@ def build_snapshot(
                 "average_traversal_seconds": labels["average_traversal_seconds"],
             },
         },
+        "supervision": load_supervisor_status(supervisor_status),
         "totals": {
             "ingested": posts["ingested_total"],
             "detected": posts["acknowledged_total"],
