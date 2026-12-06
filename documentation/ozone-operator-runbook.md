@@ -30,6 +30,41 @@ it. See [operations](operations.md) for configuration and retry details and
   has SSH restricted by source IP and uses SSH keys; an Ozone login alone does
   not grant VM access. Do not share private SSH keys.
 
+## Existing Azure deployment
+
+The demo uses an Ubuntu VM in Azure West US 2. Its public DNS name is
+`team5-spoiler-ozone.westus2.cloudapp.azure.com`, and the labeler identity
+advertises that HTTPS endpoint. Azure allows HTTP and HTTPS publicly; SSH is
+restricted to the operator's allowed IP address. The VM is a temporary demo
+service, so its owner must monitor the Azure subscription and credit expiry.
+
+On the VM, `~/ozone-spoiler-demo/compose.yaml` defines PostgreSQL
+(`postgres:14.11-bookworm`) and Ozone (`ghcr.io/bluesky-social/ozone:0.1`).
+PostgreSQL stores its data in the `ozone-spoiler-demo_ozone-postgres` Docker
+volume. Ozone listens only on `127.0.0.1:3000`; Caddy's
+`/etc/caddy/Caddyfile` terminates HTTPS and reverse-proxies to that port.
+`compose.override.yaml` sets both containers to `restart: unless-stopped`,
+and Docker and Caddy are enabled at boot. The image tag is not immutable, so
+record the image digest before rebuilding if an exact version is needed.
+
+The VM's `ozone.env` and `postgres.env` contain service credentials and must
+remain private and outside Git. The Ozone signing key and existing database
+are part of the service's identity and history: preserve them securely; do not
+replace them with newly generated values when recovering this service. The
+Python pipeline and its SQLite queues run separately from this Ozone VM.
+
+An operator with authorized SSH access can inspect the existing deployment:
+
+```sh
+cd ~/ozone-spoiler-demo
+sudo docker compose ps
+systemctl is-active caddy
+```
+
+For an already configured VM, `sudo docker compose up -d` starts its services
+without deliberately deleting the volume. A tested backup and full rebuild
+procedure is still needed before relying on this deployment for recovery.
+
 ## 1. Check the service
 
 Open the Ozone URL and sign in. Check the service's `spoiler` definition in
