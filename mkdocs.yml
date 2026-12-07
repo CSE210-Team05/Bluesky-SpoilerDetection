@@ -13,6 +13,7 @@ nav:
   - Home: index.md
   - Pipeline: pipeline.md
   - MVP spoiler label: spoiler-label.md
+  - Choose spoiler preferences: spoiler-preferences.md
   - Operations: operations.md
   - Quality gates: quality-gates.md
   - Automatic detection evidence: automatic-detection-evidence.md
