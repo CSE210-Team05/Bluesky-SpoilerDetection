@@ -155,6 +155,11 @@ For access, a safe one-post replay, verification, and correction, see the
 
 A controlled real-service test is recorded in [Ozone publication evidence](ozone-publication-evidence.md).
 
+To verify automatic labeling from live Jetstream with controlled posts, follow
+the [automatic labeling verification](automatic-labeling-verification.md)
+procedure and record results in the
+[evidence template](automatic-labeling-evidence.md).
+
 Publishers run in dry-run mode by default (`publishers.dry_run: true` or
 omitted): they print each label and acknowledge it without contacting Bluesky.
 The setting must be a boolean. Setting

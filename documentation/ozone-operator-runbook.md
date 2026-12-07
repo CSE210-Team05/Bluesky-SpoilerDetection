@@ -6,6 +6,9 @@ address and availability can change. The service and publisher are separate:
 Ozone runs on Azure, while the Python pipeline runs wherever the operator starts
 it. See [operations](operations.md) for configuration and retry details and
 [publication evidence](ozone-publication-evidence.md) for the tests performed.
+For automatic labeling from live Jetstream with controlled positive and
+negative posts (issue #19), follow the
+[automatic labeling verification](automatic-labeling-verification.md).
 
 ## Access and prerequisites
 
