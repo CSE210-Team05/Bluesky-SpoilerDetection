@@ -18,6 +18,8 @@ nav:
   - Quality gates: quality-gates.md
   - Automatic detection evidence: automatic-detection-evidence.md
   - Ozone publication evidence: ozone-publication-evidence.md
+  - Automatic labeling verification: automatic-labeling-verification.md
+  - Automatic labeling evidence: automatic-labeling-evidence.md
 
 markdown_extensions:
   - admonition

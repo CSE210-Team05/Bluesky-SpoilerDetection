@@ -185,6 +185,62 @@ def test_reader_run_accumulates_accepted_posts(tmp_path: Path) -> None:
     assert queue.get_cursor("runtime") == 2
 
 
+def test_reader_author_allowlist_drops_other_authors_but_checkpoints(tmp_path: Path) -> None:
+    queue = PostQueue(tmp_path / "posts.sqlite3")
+    reader = post_fetcher.PostReader(
+        queue, "runtime", author_dids=[" did:plc:controlled ", "did:web:tester.example"],
+    )
+    allowed = _event(1)
+    allowed["did"] = "did:plc:controlled"
+    stranger = _event(2)
+    stranger["did"] = "did:plc:stranger"
+
+    assert reader.run([allowed, stranger]) == 1
+    assert queue.get_cursor("runtime") == 2, "dropped events still advance the cursor"
+    claimed = queue.claim("observer", limit=10)
+    assert [delivery.job.post_uri for delivery in claimed] == [
+        "at://did:plc:controlled/app.bsky.feed.post/1"
+    ]
+    assert queue.metrics()["ingested_total"] == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ([], "must not be empty"),
+        ("did:plc:controlled", "array"),
+        ({"did": "did:plc:controlled"}, "array"),
+        (["did:key:z6Mk"], "invalid"),
+        (["did:plc:controlled", 7], "invalid"),
+    ],
+)
+def test_author_allowlist_rejects_ambiguous_values(raw: object, error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        post_fetcher.normalize_author_dids(raw)
+
+
+def test_author_allowlist_defaults_to_every_author() -> None:
+    assert post_fetcher.normalize_author_dids(None) is None
+    assert post_fetcher.normalize_author_dids(("did:plc:a",)) == frozenset({"did:plc:a"})
+
+
+def test_post_fetcher_main_applies_and_validates_author_dids(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    replay = tmp_path / "events.jsonl"
+    replay.write_text(json.dumps(_event()) + "\n", encoding="utf-8")
+    database = tmp_path / "posts.sqlite3"
+
+    assert post_fetcher.main([
+        "--database", str(database), "--input", str(replay),
+        "--author-did", "did:plc:someone-else",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out) == {"accepted_posts": 0, "cursor": 1}
+    with pytest.raises(SystemExit):
+        post_fetcher.main(["--database", str(database), "--author-did", "not-a-did"])
+    assert "invalid did" in capsys.readouterr().err
+
+
 def test_jetstream_url_and_receive_validate_inputs() -> None:
     with pytest.raises(ValueError, match="ws"):
         post_fetcher.build_jetstream_url("https://example.test/subscribe")
@@ -515,7 +571,9 @@ def test_component_specs_cover_disabled_and_legacy_endpoint_branches(tmp_path: P
         "pds_url": "https://pds.example.test",
         "labeler_did": "did:plc:ozonelabeler",
     }
-    config["reader"] = {"enabled": True, "endpoint": "wss://legacy.test"}
+    # Live publishing from a live stream requires a labeling scope.
+    scope = {"author_dids": ["did:plc:tester"]}
+    config["reader"] = {"enabled": True, "endpoint": "wss://legacy.test", **scope}
     specs = coordinator.build_component_specs(config, python_executable="python-test")
 
     assert not any(spec.name == "metrics" for spec in specs)
@@ -527,7 +585,7 @@ def test_component_specs_cover_disabled_and_legacy_endpoint_branches(tmp_path: P
     reader = next(spec for spec in specs if spec.is_reader)
     assert "wss://legacy.test" in reader.command
 
-    config["reader"] = {"enabled": True, "endpoints": "not-a-list"}
+    config["reader"] = {"enabled": True, "endpoints": "not-a-list", **scope}
     with pytest.raises(ValueError, match="non-empty array"):
         coordinator.build_component_specs(config)
 

@@ -149,6 +149,12 @@ pipeline.
 The reader must remain lightweight: read, filter, extract the post and its
 identifiers, enqueue it, and continue. Detection never runs in the reader.
 
+An optional author allowlist (`reader.author_dids`) restricts accepted posts to
+listed DIDs; other events advance the cursor without being enqueued. Because
+live publishing from public Jetstream would label any matching author's post,
+the coordinator requires either that allowlist or an explicit
+`publishers.allow_public_labeling: true` before starting that combination.
+
 ### Post Queue
 
 The post queue separates stream ingestion from spoiler detection. It is a work

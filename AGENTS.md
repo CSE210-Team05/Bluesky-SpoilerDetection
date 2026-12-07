@@ -89,6 +89,11 @@ behavior to the owning interface and exercise it through that public API.
   reclaim under the same worker ID. The handoff adapter forwards that captured
   count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
+- `reader.author_dids`, when set, restricts accepted post creates to those
+  DIDs; dropped events still advance the cursor. The coordinator refuses live
+  publishing from live Jetstream unless `reader.author_dids` is non-empty or
+  `publishers.allow_public_labeling` is `true`. Keep `config/pipeline.json`
+  dry-run with neither value; live settings belong in a temporary config.
 - The post URI, CID, and label value form the label publication identity.
 - Original post text follows positive detections into the label queue.
   Recent spoiler history includes only acknowledged publications and retains
@@ -210,6 +215,12 @@ On POSIX, `python tests/jetstream_smoke.py --commit <source-commit> --timeout 60
 runs a temporary two-shard, dry-run public Jetstream check. It limits intake to
 100 messages, owns subprocess cleanup, and prints aggregate evidence only. A
 timeout, no accepted posts, or incomplete acknowledgement is unverified.
+
+`python tests/label_query.py --service-url <ozone-origin> --labeler-did <did>
+--positive <post> --negative <post>` is a read-only US-02 evidence helper. It
+resolves each post's current URI/CID with public `getRecord`, queries public
+`queryLabels`, and prints dated JSON. It sends no credentials and writes
+nothing; a deleted post or failed lookup is an error, not "no label".
 
 Useful runtime commands:
 

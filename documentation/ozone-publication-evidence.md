@@ -80,3 +80,7 @@ PDS-proxied client, and Ozone. The input was a file, so this test did not
 exercise live Jetstream ingestion. Subscriber display and the correction's
 visible effect were confirmed by the operator; the public queries above verify
 the service label fields separately.
+
+Live Jetstream ingestion with a controlled negative control is the subject of
+the [automatic labeling verification](automatic-labeling-verification.md) for
+issue #19.

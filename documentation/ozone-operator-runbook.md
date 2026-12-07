@@ -6,6 +6,9 @@ address and availability can change. The service and publisher are separate:
 Ozone runs on Azure, while the Python pipeline runs wherever the operator starts
 it. See [operations](operations.md) for configuration and retry details and
 [publication evidence](ozone-publication-evidence.md) for the tests performed.
+For automatic labeling from live Jetstream with controlled positive and
+negative posts (issue #19), follow the
+[automatic labeling verification](automatic-labeling-verification.md).
 
 ## Access and prerequisites
 
@@ -213,7 +216,10 @@ or raw configuration files when requesting help.
 **Do not omit `--input` from this live test.** Without it, the reader connects
 to the public Jetstream feed. The keyword detector is a prototype and matches
 unrelated posts containing `spoiler`; `--max-events` does not restrict authors.
-Use dry run for an unrestricted live feed.
+Use dry run for an unrestricted live feed. The coordinator refuses live
+publishing from live Jetstream unless `reader.author_dids` or
+`publishers.allow_public_labeling` is set; see
+[labeling scope](operations.md#labeling-scope).
 
 ## 5. Verify the label
 

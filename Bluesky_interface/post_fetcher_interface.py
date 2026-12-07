@@ -11,15 +11,38 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import time
-from typing import Iterator, Sequence
+from typing import Any, Iterator, Sequence
 from uuid import uuid4
 import weakref
 
 
 POST_COLLECTION = "app.bsky.feed.post"
+_AUTHOR_DID_PATTERN = re.compile(r"^did:(plc|web):[A-Za-z0-9._:%-]+$")
+
+
+def normalize_author_dids(raw: Any) -> frozenset[str] | None:
+    """Validate an optional author allowlist for accepted post-create events.
+
+    ``None`` accepts every author. Otherwise the value must be a non-empty
+    sequence of ``did:plc`` or ``did:web`` identifiers; an empty list is
+    rejected because it would silently accept nothing.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, (str, bytes)) or not isinstance(raw, (list, tuple)):
+        raise ValueError("reader.author_dids must be an array of DIDs")
+    if not raw:
+        raise ValueError("reader.author_dids must not be empty; omit it to accept all authors")
+    dids: list[str] = []
+    for value in raw:
+        if not isinstance(value, str) or not _AUTHOR_DID_PATTERN.match(value.strip()):
+            raise ValueError(f"reader.author_dids contains an invalid did:plc or did:web: {value!r}")
+        dids.append(value.strip())
+    return frozenset(dids)
 
 
 @dataclass(frozen=True, slots=True)
