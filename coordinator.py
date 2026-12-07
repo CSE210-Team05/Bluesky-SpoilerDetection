@@ -5,13 +5,15 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
 import time
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 from urllib.request import urlopen
 import webbrowser
 
@@ -21,6 +23,8 @@ from Bluesky_interface.post_fetcher_interface import (
     configured_post_shard_paths,
     rectify_post_shards,
 )
+from label_publisher.errors import PUBLISHER_HALT_EXIT_CODES
+from label_publisher.ozone_client import LiveLabelerSettings, credentials_from_environment
 from spoiler_interface.spoiler_interface import (
     LabelQueue,
     ShardedLabelQueue,
@@ -30,6 +34,9 @@ from spoiler_interface.spoiler_interface import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+PUBLISHER_GROUP = "publisher"
+DEFAULT_STATUS_FILE = "data/supervisor-status.json"
+_LABEL_VALUE_PATTERN = re.compile(r"^[a-z-]+$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +50,89 @@ class ComponentSpec:
     startup_timeout_seconds: float = 0.0
     readiness_statuses: tuple[str, ...] = ("active",)
     open_in_browser: bool = False
+    group: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LivePublisherPolicy:
+    """Validated settings for ``publishers.dry_run: false``."""
+
+    settings: LiveLabelerSettings
+    batch_size: int
+    max_workers: int
+    lease_seconds: float
+    max_attempts: int
+    retry_base_seconds: float
+    retry_max_seconds: float
+
+
+def live_publisher_policy(config: dict[str, Any]) -> LivePublisherPolicy | None:
+    """Validate live publishing settings; ``None`` when publishing is dry-run.
+
+    Live mode keeps the publisher pool small because every publisher process
+    logs in to the labeler account separately, and the account's login budget
+    is limited. It also keeps each claimed batch inside its lease.
+    """
+    publishers = config["publishers"]
+    dry_run = publishers.get("dry_run", True)
+    if not isinstance(dry_run, bool):
+        raise ValueError("publishers.dry_run must be a boolean")
+    if dry_run or int(publishers.get("workers", 0)) == 0:
+        return None
+    raw_live = publishers.get("live")
+    settings = LiveLabelerSettings.from_config(raw_live)
+    assert isinstance(raw_live, dict)
+    policy = LivePublisherPolicy(
+        settings=settings,
+        batch_size=raw_live.get("batch_size", 1),
+        max_workers=raw_live.get("max_workers", 1),
+        lease_seconds=float(publishers.get("lease_seconds", 60.0)),
+        max_attempts=publishers.get("max_attempts", 8),
+        retry_base_seconds=float(publishers.get("retry_base_seconds", 5.0)),
+        retry_max_seconds=float(publishers.get("retry_max_seconds", 300.0)),
+    )
+    for name, value in (
+        ("publishers.live.batch_size", policy.batch_size),
+        ("publishers.live.max_workers", policy.max_workers),
+        ("publishers.max_attempts", policy.max_attempts),
+    ):
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+    if int(publishers["workers"]) > policy.max_workers:
+        raise ValueError(
+            f"publishers.workers ({publishers['workers']}) exceeds "
+            f"publishers.live.max_workers ({policy.max_workers}); each live publisher "
+            "logs in separately. Lower publishers.workers and databases.label_shards."
+        )
+    worst_case = policy.batch_size * settings.worst_case_publish_seconds
+    if worst_case >= policy.lease_seconds:
+        raise ValueError(
+            f"publishers.live.batch_size ({policy.batch_size}) x worst-case publish "
+            f"({settings.worst_case_publish_seconds:g}s) must be shorter than "
+            f"publishers.lease_seconds ({policy.lease_seconds:g}s)"
+        )
+    if policy.retry_base_seconds <= 0 or policy.retry_max_seconds < policy.retry_base_seconds:
+        raise ValueError(
+            "publishers.retry_base_seconds must be positive and not exceed retry_max_seconds"
+        )
+    tag_config = config["detectors"].get("tag_config", "config/spoiler_tags.json")
+    with Path(_path_argument(tag_config)).open(encoding="utf-8") as source:
+        label_value = str(json.load(source).get("label_value", "spoiler"))
+    if not _LABEL_VALUE_PATTERN.match(label_value) or len(label_value.encode()) > 128:
+        raise ValueError(
+            f"label value {label_value!r} must match ^[a-z-]+$ and be at most 128 bytes"
+        )
+    return policy
+
+
+def validate_live_environment(
+    config: dict[str, Any],
+    environ: Mapping[str, str] | None = None,
+) -> None:
+    """Require live credentials to be present without reading them into logs."""
+    if live_publisher_policy(config) is None:
+        return
+    credentials_from_environment(os.environ if environ is None else environ)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +175,13 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "databases.label_shards cannot exceed publishers.workers; every shard "
             "requires at least one publisher"
         )
+    live_publisher_policy(config)
     return config
+
+
+def status_file_path(config: dict[str, Any]) -> Path:
+    raw = config.get("supervision", {}).get("status_file", DEFAULT_STATUS_FILE)
+    return Path(_path_argument(raw))
 
 
 def _path_argument(value: str | Path) -> str:
@@ -153,6 +249,8 @@ def build_component_specs(
             str(metrics.get("live_rate_window_seconds", 10)),
             "--caught-up-lag-seconds",
             str(metrics.get("caught_up_lag_seconds", 10)),
+            "--supervisor-status",
+            str(status_file_path(config)),
         ]
         for post_database in post_databases:
             command.extend(("--post-database", post_database))
@@ -203,6 +301,27 @@ def build_component_specs(
         )
 
     publishers = config["publishers"]
+    live = live_publisher_policy(config)
+    if live is None:
+        mode_arguments = ["--dry-run"]
+        batch_size = publishers.get("batch_size", 10)
+    else:
+        # Only non-secret settings travel on the command line, which other
+        # local users can read; credentials are inherited from the environment.
+        mode_arguments = [
+            "--live",
+            "--pds-url", live.settings.pds_url,
+            "--labeler-did", live.settings.labeler_did,
+            "--service-id", live.settings.service_id,
+            "--request-timeout", str(live.settings.request_timeout_seconds),
+            "--mod-tool-name", live.settings.mod_tool_name,
+            "--login-min-interval", str(live.settings.login_min_interval_seconds),
+            "--lease-seconds", str(live.lease_seconds),
+            "--max-attempts", str(live.max_attempts),
+            "--retry-base-seconds", str(live.retry_base_seconds),
+            "--retry-max-seconds", str(live.retry_max_seconds),
+        ]
+        batch_size = live.batch_size
     for index in range(int(publishers["workers"])):
         label_database = label_databases[index % len(label_databases)]
         command = [
@@ -214,13 +333,18 @@ def build_component_specs(
             "--worker-id",
             f"publisher-{index + 1}",
             "--batch-size",
-            str(publishers.get("batch_size", 10)),
+            str(batch_size),
             "--poll-seconds",
             str(publishers.get("poll_seconds", 0.5)),
+            *mode_arguments,
         ]
-        if publishers.get("dry_run", False):
-            command.append("--dry-run")
-        specs.append(ComponentSpec(name=f"publisher-{index + 1}", command=tuple(command)))
+        specs.append(
+            ComponentSpec(
+                name=f"publisher-{index + 1}",
+                command=tuple(command),
+                group=PUBLISHER_GROUP,
+            )
+        )
 
     reader = config["reader"]
     if reader.get("enabled", True):
@@ -296,19 +420,85 @@ class Coordinator:
         post_queue: PostQueue | ShardedPostQueue,
         label_queue: LabelQueue | ShardedLabelQueue,
         settings: SupervisionSettings,
+        status_path: Path | None = None,
     ):
         self.specs = {spec.name: spec for spec in specs}
         self.post_queue = post_queue
         self.label_queue = label_queue
         self.settings = settings
+        self.status_path = status_path
         self.processes: dict[str, subprocess.Popen[bytes]] = {}
         self.restart_counts: dict[str, int] = {name: 0 for name in self.specs}
         self.stop_requested = False
         self.reader_finished = False
+        self.halted_groups: dict[str, dict[str, Any]] = {}
 
     def request_stop(self, signum: int, _frame: object) -> None:
         print(f"[coordinator] received signal {signum}; shutting down", flush=True)
         self.stop_requested = True
+
+    def _write_status(self) -> None:
+        """Publish supervision state for the read-only metrics gateway."""
+        if self.status_path is None:
+            return
+        publishers = self.halted_groups.get(PUBLISHER_GROUP, {"state": "running"})
+        payload = {"publishers": publishers}
+        self.status_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.status_path.with_name(f".{self.status_path.name}.{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+        temporary.replace(self.status_path)
+
+    @staticmethod
+    def _signal_stop(process: subprocess.Popen[bytes]) -> None:
+        if os.name == "nt":
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            process.terminate()
+
+    def _halt_group(self, group: str, component: str, exit_code: int) -> None:
+        """Stop one worker group without restarting it; others keep running.
+
+        Publishers stop on credential, permission, endpoint, or login-rate
+        failures. Restarting them would log in again and could exhaust the
+        labeler account's login budget, so the reader and detectors keep
+        filling the durable label queue until an operator fixes the cause.
+        """
+        reason = PUBLISHER_HALT_EXIT_CODES.get(exit_code, f"exit status {exit_code}")
+        self.halted_groups[group] = {
+            "state": "halted",
+            "component": component,
+            "exit_code": exit_code,
+            "reason": reason,
+            "halted_at": datetime.now(timezone.utc).isoformat(),
+        }
+        print(
+            f"[coordinator] {group}s halted by {component} (exit {exit_code}): {reason}; "
+            "labels remain queued. Fix the labeler configuration and restart the "
+            "coordinator. See the publisher's stderr for details.",
+            file=sys.stderr,
+            flush=True,
+        )
+        peers = [
+            (name, process)
+            for name, process in self.processes.items()
+            if self.specs[name].group == group
+        ]
+        for name, process in peers:
+            del self.processes[name]
+            if process.poll() is None:
+                self._signal_stop(process)
+        deadline = time.monotonic() + self.settings.shutdown_timeout_seconds
+        for _name, process in peers:
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        self._write_status()
+
+    def _post_queue_drained(self) -> bool:
+        post_metrics = self.post_queue.metrics()
+        return int(post_metrics["available"]) + int(post_metrics["leased"]) == 0
 
     def _start(self, spec: ComponentSpec) -> None:
         creationflags = (
@@ -390,6 +580,7 @@ class Coordinator:
             signal.signal(signum, self.request_stop)
 
         try:
+            self._write_status()
             for spec in self.specs.values():
                 self._start(spec)
                 if not self._wait_until_ready(spec):
@@ -397,6 +588,9 @@ class Coordinator:
 
             while not self.stop_requested:
                 for name, process in list(self.processes.items()):
+                    if name not in self.processes:
+                        # Removed while halting its group earlier in this pass.
+                        continue
                     return_code = process.poll()
                     if return_code is None:
                         continue
@@ -421,6 +615,15 @@ class Coordinator:
                         self.reader_finished = True
                         continue
 
+                    if spec.group is not None and spec.group in self.halted_groups:
+                        continue
+                    if (
+                        spec.group == PUBLISHER_GROUP
+                        and return_code in PUBLISHER_HALT_EXIT_CODES
+                    ):
+                        self._halt_group(spec.group, name, return_code)
+                        continue
+
                     if spec.restart and not self.stop_requested:
                         self.restart_counts[name] += 1
                         if self.restart_counts[name] > self.settings.max_restarts:
@@ -433,6 +636,19 @@ class Coordinator:
                         time.sleep(self.settings.restart_delay_seconds)
                         self._start(spec)
 
+                publishers_halted = self.halted_groups.get(PUBLISHER_GROUP)
+                if (
+                    self.reader_finished
+                    and publishers_halted is not None
+                    and self._post_queue_drained()
+                ):
+                    print(
+                        "[coordinator] reader finished and detection drained, but "
+                        "publishers are halted; the label backlog remains queued",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    return int(publishers_halted["exit_code"])
                 if self.reader_finished and self._queues_are_drained():
                     print("[coordinator] reader finished and queues are drained", flush=True)
                     return 0
@@ -448,10 +664,7 @@ class Coordinator:
     def shutdown(self) -> None:
         running = [process for process in self.processes.values() if process.poll() is None]
         for process in running:
-            if os.name == "nt":
-                process.send_signal(signal.CTRL_BREAK_EVENT)
-            else:
-                process.terminate()
+            self._signal_stop(process)
 
         deadline = time.monotonic() + self.settings.shutdown_timeout_seconds
         for process in running:
@@ -478,6 +691,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
+    try:
+        validate_live_environment(config)
+    except ValueError as error:
+        print(f"[coordinator] {error}", file=sys.stderr, flush=True)
+        return 2
     databases = config["databases"]
     post_database_base = Path(_path_argument(databases["posts"]))
     print(
@@ -519,6 +737,7 @@ def main(argv: list[str] | None = None) -> int:
         post_queue=ShardedPostQueue(post_databases, migrate=False),
         label_queue=ShardedLabelQueue(label_databases, migrate=False),
         settings=load_supervision_settings(config),
+        status_path=status_file_path(config),
     )
     return coordinator.run()
 

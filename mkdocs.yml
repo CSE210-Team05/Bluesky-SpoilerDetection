@@ -14,8 +14,10 @@ nav:
   - Pipeline: pipeline.md
   - MVP spoiler label: spoiler-label.md
   - Operations: operations.md
+  - Ozone operator runbook: ozone-operator-runbook.md
   - Quality gates: quality-gates.md
   - Automatic detection evidence: automatic-detection-evidence.md
+  - Ozone publication evidence: ozone-publication-evidence.md
 
 markdown_extensions:
   - admonition
