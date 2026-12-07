@@ -216,6 +216,12 @@ runs a temporary two-shard, dry-run public Jetstream check. It limits intake to
 100 messages, owns subprocess cleanup, and prints aggregate evidence only. A
 timeout, no accepted posts, or incomplete acknowledgement is unverified.
 
+`python tests/label_query.py --service-url <ozone-origin> --labeler-did <did>
+--positive <post> --negative <post>` is a read-only US-02 evidence helper. It
+resolves each post's current URI/CID with public `getRecord`, queries public
+`queryLabels`, and prints dated JSON. It sends no credentials and writes
+nothing; a deleted post or failed lookup is an error, not "no label".
+
 Useful runtime commands:
 
 ```shell
