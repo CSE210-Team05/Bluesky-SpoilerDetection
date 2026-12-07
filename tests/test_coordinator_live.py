@@ -161,6 +161,98 @@ def test_coordinator_main_refuses_live_start_without_credentials(
     assert not (tmp_path / "posts.sqlite3.shards.json").exists(), "nothing starts"
 
 
+LIVE_READER = {"enabled": True, "endpoints": ["wss://jetstream.example.test/subscribe"]}
+
+
+def _live_stream_config(tmp_path: Path, **reader_overrides: Any) -> dict[str, Any]:
+    config = _config(tmp_path)
+    config["reader"] = {**LIVE_READER, **reader_overrides}
+    return config
+
+
+def test_live_publishing_from_live_jetstream_requires_a_scope(tmp_path: Path) -> None:
+    config = _live_stream_config(tmp_path)
+    with pytest.raises(ValueError, match="author_dids"):
+        coordinator.validate_labeling_scope(config)
+    with pytest.raises(ValueError, match="allow_public_labeling"):
+        coordinator.build_component_specs(config, python_executable="python-test")
+
+
+def test_author_allowlist_permits_live_jetstream_and_reaches_the_reader(tmp_path: Path) -> None:
+    config = _live_stream_config(tmp_path, author_dids=["did:plc:tester", "did:plc:control"])
+    coordinator.validate_labeling_scope(config)
+    reader = next(
+        spec.command
+        for spec in coordinator.build_component_specs(config, python_executable="python-test")
+        if spec.name == "reader"
+    )
+    flags = [reader[index + 1] for index, part in enumerate(reader) if part == "--author-did"]
+    assert flags == ["did:plc:control", "did:plc:tester"]
+    assert "--endpoint" in reader and "--input" not in reader
+
+
+def test_explicit_public_labeling_permits_live_jetstream(tmp_path: Path) -> None:
+    config = _live_stream_config(tmp_path)
+    config["publishers"]["allow_public_labeling"] = True
+    coordinator.validate_labeling_scope(config)
+    reader = next(
+        spec.command
+        for spec in coordinator.build_component_specs(config, python_executable="python-test")
+        if spec.name == "reader"
+    )
+    assert "--author-did" not in reader
+
+
+@pytest.mark.parametrize("case", ["dry_run", "input_override", "configured_input", "reader_disabled"])
+def test_labeling_scope_is_unrestricted_without_live_public_labeling(
+    tmp_path: Path, case: str
+) -> None:
+    config = _live_stream_config(tmp_path)
+    input_override = None
+    if case == "dry_run":
+        config["publishers"]["dry_run"] = True
+    elif case == "input_override":
+        input_override = tmp_path / "event.jsonl"
+    elif case == "configured_input":
+        config["reader"]["input"] = str(tmp_path / "event.jsonl")
+    else:
+        config["reader"]["enabled"] = False
+    coordinator.validate_labeling_scope(config, input_override)
+
+
+@pytest.mark.parametrize(
+    ("reader", "publishers", "error"),
+    [
+        ({"author_dids": []}, {}, "must not be empty"),
+        ({"author_dids": ["handle.bsky.social"]}, {}, "invalid"),
+        ({}, {"allow_public_labeling": "true"}, "must be a boolean"),
+    ],
+)
+def test_load_config_rejects_invalid_labeling_scope(
+    tmp_path: Path, reader: dict[str, Any], publishers: dict[str, Any], error: str
+) -> None:
+    config = _config(tmp_path, dry_run=True, **publishers)
+    config["reader"].update(reader)
+    path = tmp_path / "pipeline.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        coordinator.load_config(path)
+
+
+def test_coordinator_main_refuses_unscoped_public_labeling_before_rectifying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("SPOILER_LABELER_IDENTIFIER", "bot.test")
+    monkeypatch.setenv("SPOILER_LABELER_APP_PASSWORD", SECRET)
+    path = tmp_path / "pipeline.json"
+    path.write_text(json.dumps(_live_stream_config(tmp_path)), encoding="utf-8")
+
+    assert coordinator.main(["--config", str(path)]) == 2
+    error = capsys.readouterr().err
+    assert "reader.author_dids" in error and SECRET not in error
+    assert not (tmp_path / "posts.sqlite3.shards.json").exists(), "nothing starts"
+
+
 def test_live_specs_pass_settings_but_never_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

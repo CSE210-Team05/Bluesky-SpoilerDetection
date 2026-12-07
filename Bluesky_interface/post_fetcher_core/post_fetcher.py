@@ -15,6 +15,7 @@ from Bluesky_interface.post_fetcher_interface import (
     PostJob,
     PostQueue,
     ShardedPostQueue,
+    normalize_author_dids,
 )
 
 
@@ -59,12 +60,30 @@ def parse_jetstream_event(event: dict[str, Any], stream_id: str) -> tuple[int, l
 
 
 class PostReader:
-    def __init__(self, queue: PostQueue | ShardedPostQueue, stream_id: str):
+    """Enqueue accepted post creates and checkpoint every event.
+
+    ``author_dids`` optionally restricts accepted posts to those authors. Other
+    posts are dropped locally, but their cursor still advances in the same
+    transaction so a reconnect does not replay them.
+    """
+
+    def __init__(
+        self,
+        queue: PostQueue | ShardedPostQueue,
+        stream_id: str,
+        *,
+        author_dids: Iterable[str] | None = None,
+    ):
         self.queue = queue
         self.stream_id = stream_id
+        self.author_dids = normalize_author_dids(
+            None if author_dids is None else list(author_dids)
+        )
 
     def process_event(self, event: dict[str, Any]) -> int:
         sequence, jobs = parse_jetstream_event(event, self.stream_id)
+        if self.author_dids is not None:
+            jobs = [job for job in jobs if job.author_did in self.author_dids]
         raw_time_us = event.get("time_us")
         source_event_at = None if raw_time_us is None else int(raw_time_us) / 1_000_000
         return self.queue.enqueue_and_checkpoint(
@@ -261,11 +280,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ping-timeout", type=float, default=20.0)
     parser.add_argument("--idle-timeout", type=float, default=30.0)
     parser.add_argument("--max-message-bytes", type=int, default=4 * 1024 * 1024)
+    parser.add_argument(
+        "--author-did",
+        action="append",
+        help="accept posts only from this DID; repeat for several authors",
+    )
     args = parser.parse_args(argv)
 
+    try:
+        author_dids = normalize_author_dids(args.author_did)
+    except ValueError as error:
+        parser.error(str(error))
     databases = args.database or [Path("data/posts.sqlite3")]
     queue = ShardedPostQueue(databases)
-    reader = PostReader(queue, args.stream_id)
+    reader = PostReader(queue, args.stream_id, author_dids=author_dids)
     if args.endpoint:
         result = asyncio.run(
             run_live_reader(

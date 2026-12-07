@@ -213,7 +213,10 @@ or raw configuration files when requesting help.
 **Do not omit `--input` from this live test.** Without it, the reader connects
 to the public Jetstream feed. The keyword detector is a prototype and matches
 unrelated posts containing `spoiler`; `--max-events` does not restrict authors.
-Use dry run for an unrestricted live feed.
+Use dry run for an unrestricted live feed. The coordinator refuses live
+publishing from live Jetstream unless `reader.author_dids` or
+`publishers.allow_public_labeling` is set; see
+[labeling scope](operations.md#labeling-scope).
 
 ## 5. Verify the label
 

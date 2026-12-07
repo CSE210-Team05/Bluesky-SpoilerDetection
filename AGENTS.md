@@ -89,6 +89,11 @@ behavior to the owning interface and exercise it through that public API.
   reclaim under the same worker ID. The handoff adapter forwards that captured
   count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
+- `reader.author_dids`, when set, restricts accepted post creates to those
+  DIDs; dropped events still advance the cursor. The coordinator refuses live
+  publishing from live Jetstream unless `reader.author_dids` is non-empty or
+  `publishers.allow_public_labeling` is `true`. Keep `config/pipeline.json`
+  dry-run with neither value; live settings belong in a temporary config.
 - The post URI, CID, and label value form the label publication identity.
 - Original post text follows positive detections into the label queue.
   Recent spoiler history includes only acknowledged publications and retains

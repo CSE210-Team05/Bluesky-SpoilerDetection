@@ -23,6 +23,9 @@ available for development. Publishers run in dry-run mode by default; setting
 `publishers.dry_run` to `false` publishes through an Ozone labeler using
 credentials from the environment (see
 [Live label publishing](documentation/operations.md#live-label-publishing)).
+Live publishing from live Jetstream requires either a `reader.author_dids`
+allowlist or an explicit `publishers.allow_public_labeling: true`; see
+[Labeling scope](documentation/operations.md#labeling-scope).
 
 ## Try the pipeline locally
 

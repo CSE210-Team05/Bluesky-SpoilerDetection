@@ -21,6 +21,7 @@ from Bluesky_interface.post_fetcher_interface import (
     PostQueue,
     ShardedPostQueue,
     configured_post_shard_paths,
+    normalize_author_dids,
     rectify_post_shards,
 )
 from label_publisher.errors import PUBLISHER_HALT_EXIT_CODES
@@ -125,6 +126,51 @@ def live_publisher_policy(config: dict[str, Any]) -> LivePublisherPolicy | None:
     return policy
 
 
+def reader_reads_live_stream(
+    config: dict[str, Any],
+    input_override: str | Path | None = None,
+) -> bool:
+    """Whether the reader would subscribe to public Jetstream (no replay file)."""
+    reader = config["reader"]
+    if not reader.get("enabled", True):
+        return False
+    configured_input = input_override if input_override is not None else reader.get("input")
+    return not configured_input and bool(reader.get("endpoints") or reader.get("endpoint"))
+
+
+def _allow_public_labeling(config: dict[str, Any]) -> bool:
+    allow_public = config["publishers"].get("allow_public_labeling", False)
+    if not isinstance(allow_public, bool):
+        raise ValueError("publishers.allow_public_labeling must be a boolean")
+    return allow_public
+
+
+def validate_labeling_scope(
+    config: dict[str, Any],
+    input_override: str | Path | None = None,
+) -> None:
+    """Refuse to label arbitrary public posts unless explicitly allowed.
+
+    Live publishing with live Jetstream ingestion would label any author's post
+    that matches the configured rules. It therefore requires either a
+    non-empty ``reader.author_dids`` allowlist or an explicit
+    ``publishers.allow_public_labeling: true``.
+    """
+    author_dids = normalize_author_dids(config["reader"].get("author_dids"))
+    allow_public = _allow_public_labeling(config)
+    if (
+        live_publisher_policy(config) is not None
+        and reader_reads_live_stream(config, input_override)
+        and author_dids is None
+        and not allow_public
+    ):
+        raise ValueError(
+            "live publishing from live Jetstream would label any author's matching post; "
+            "set reader.author_dids to the controlled test accounts, or set "
+            "publishers.allow_public_labeling to true to label public posts deliberately"
+        )
+
+
 def validate_live_environment(
     config: dict[str, Any],
     environ: Mapping[str, str] | None = None,
@@ -176,6 +222,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "requires at least one publisher"
         )
     live_publisher_policy(config)
+    normalize_author_dids(config["reader"].get("author_dids"))
+    _allow_public_labeling(config)
     return config
 
 
@@ -301,6 +349,7 @@ def build_component_specs(
         )
 
     publishers = config["publishers"]
+    validate_labeling_scope(config, input_override)
     live = live_publisher_policy(config)
     if live is None:
         mode_arguments = ["--dry-run"]
@@ -358,6 +407,9 @@ def build_component_specs(
         for post_database in post_databases:
             command.extend(("--database", post_database))
         configured_input = input_override if input_override is not None else reader.get("input")
+        author_dids = normalize_author_dids(reader.get("author_dids"))
+        for author_did in sorted(author_dids or ()):
+            command.extend(("--author-did", author_did))
         if configured_input:
             command.extend(("--input", _path_argument(configured_input)))
         elif reader.get("endpoints") or reader.get("endpoint"):
@@ -692,6 +744,7 @@ def main(argv: list[str] | None = None) -> int:
 
     config = load_config(args.config)
     try:
+        validate_labeling_scope(config, args.input)
         validate_live_environment(config)
     except ValueError as error:
         print(f"[coordinator] {error}", file=sys.stderr, flush=True)

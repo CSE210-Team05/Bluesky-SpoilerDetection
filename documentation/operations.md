@@ -228,6 +228,34 @@ Before starting any process, the coordinator rejects:
   defaults, 1 x 4 x 10 s = 40 s fits a 60 s lease;
 - missing credential variables (only their names are printed).
 
+### Labeling scope
+
+With live publishing and live Jetstream ingestion, every matching post from
+any author would receive a real label. The coordinator therefore refuses to
+start that combination unless one of these is set:
+
+| Setting | Effect |
+| --- | --- |
+| `reader.author_dids` | Non-empty array of `did:plc` or `did:web` authors. The reader enqueues post creates only from these DIDs; other events are dropped before the post queue, and the stream cursor still advances past them. Use it for controlled verification. |
+| `publishers.allow_public_labeling` | Boolean, default `false`. `true` deliberately labels matching public posts from any author. |
+
+The check is skipped for dry-run publishers, an idle publisher pool, a disabled
+reader, or a reader using `--input` or `reader.input` replay. An empty
+`author_dids` array, a value that is not a `did:plc` or `did:web`, or a
+non-boolean `allow_public_labeling` is a configuration error. Omit
+`author_dids` to accept every author. `config/pipeline.json` keeps dry-run
+publishing and sets neither value.
+
+The allowlist is applied locally by the reader, and it also applies to replay
+input when configured. Jetstream's legacy `/subscribe` endpoint, which the
+reader uses, is not documented to filter commit events by author: its
+documentation describes `wantedDids` gating only `#account` and `#identity`
+events, and the author filter `dids` belongs to the newer `subscribeEvents`
+endpoint
+([Jetstream design notes](https://github.com/bluesky-social/jetstream/blob/main/docs/README.md),
+[Jetstream documentation](https://bsky.network/docs/jetstream/)). The reader
+therefore receives the full post stream and filters it itself.
+
 ### Failure handling
 
 The HTTP client does not follow redirects, so it never forwards a session
