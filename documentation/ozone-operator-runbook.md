@@ -156,7 +156,10 @@ for mode in ('dry', 'live'):
                                labels=str(folder / f'labels-{mode}.sqlite3'),
                                post_shards=1, label_shards=1)
     config['detectors'].update(workers=1, write_buffer_size=1)
-    config['publishers'].update(workers=1, dry_run=(mode == 'dry'))
+    config['publishers'].pop('dry_run', None)
+    config['publishers'].update(workers=1, mode='dry-run' if mode == 'dry' else 'controlled')
+    if mode == 'live':
+        config['publishers']['author_dids'] = [did]
     config['publishers']['live'] = {
         'pds_url': pds,
         'labeler_did': 'did:plc:4yghks6ix2pdfkxwir4xl6ol',
@@ -216,9 +219,7 @@ or raw configuration files when requesting help.
 **Do not omit `--input` from this live test.** Without it, the reader connects
 to the public Jetstream feed. The keyword detector is a prototype and matches
 unrelated posts containing `spoiler`; `--max-events` does not restrict authors.
-Use dry run for an unrestricted live feed. The coordinator refuses live
-publishing from live Jetstream unless `reader.author_dids` or
-`publishers.allow_public_labeling` is set; see
+Use dry run for an unrestricted live feed. Controlled publishing limits labels to the configured publisher allowlist; see
 [labeling scope](operations.md#labeling-scope).
 
 ## 5. Verify the label
