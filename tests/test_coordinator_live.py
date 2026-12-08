@@ -22,12 +22,14 @@ SECRET = "coordinator-secret-sentinel"
 def _config(tmp_path: Path, **publisher_overrides: Any) -> dict[str, Any]:
     publishers: dict[str, Any] = {
         "workers": 1,
-        "dry_run": False,
+        "mode": "unrestricted",
         "live": {
             "pds_url": "https://pds.example.test",
             "labeler_did": "did:plc:ozonelabeler",
         },
     }
+    if "dry_run" in publisher_overrides:
+        publishers.pop("mode")
     publishers.update(publisher_overrides)
     return {
         "databases": {
@@ -58,7 +60,7 @@ def test_dry_run_and_idle_publishers_need_no_live_settings(tmp_path: Path) -> No
 
 def test_missing_dry_run_stays_simulated_even_with_live_settings(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    del config["publishers"]["dry_run"]
+    del config["publishers"]["mode"]
     config_path = tmp_path / "missing-mode.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
 
@@ -76,7 +78,7 @@ def test_missing_dry_run_stays_simulated_even_with_live_settings(tmp_path: Path)
 @pytest.mark.parametrize("value", [None, "false", 0, 1])
 def test_dry_run_rejects_non_boolean_values(tmp_path: Path, value: Any) -> None:
     config = _config(tmp_path, dry_run=value)
-    with pytest.raises(ValueError, match="publishers.dry_run must be a boolean"):
+    with pytest.raises(ValueError, match="publishers.dry_run"):
         coordinator.live_publisher_policy(config)
 
 
@@ -170,87 +172,38 @@ def _live_stream_config(tmp_path: Path, **reader_overrides: Any) -> dict[str, An
     return config
 
 
-def test_live_publishing_from_live_jetstream_requires_a_scope(tmp_path: Path) -> None:
+def test_controlled_scope_reaches_publishers_not_reader(tmp_path: Path) -> None:
     config = _live_stream_config(tmp_path)
-    with pytest.raises(ValueError, match="author_dids"):
-        coordinator.validate_labeling_scope(config)
-    with pytest.raises(ValueError, match="allow_public_labeling"):
-        coordinator.build_component_specs(config, python_executable="python-test")
-
-
-def test_author_allowlist_permits_live_jetstream_and_reaches_the_reader(tmp_path: Path) -> None:
-    config = _live_stream_config(tmp_path, author_dids=["did:plc:tester", "did:plc:control"])
-    coordinator.validate_labeling_scope(config)
-    reader = next(
-        spec.command
-        for spec in coordinator.build_component_specs(config, python_executable="python-test")
-        if spec.name == "reader"
-    )
-    flags = [reader[index + 1] for index, part in enumerate(reader) if part == "--author-did"]
-    assert flags == ["did:plc:control", "did:plc:tester"]
-    assert "--endpoint" in reader and "--input" not in reader
-
-
-def test_explicit_public_labeling_permits_live_jetstream(tmp_path: Path) -> None:
-    config = _live_stream_config(tmp_path)
-    config["publishers"]["allow_public_labeling"] = True
-    coordinator.validate_labeling_scope(config)
-    reader = next(
-        spec.command
-        for spec in coordinator.build_component_specs(config, python_executable="python-test")
-        if spec.name == "reader"
-    )
+    config["publishers"].update(mode="controlled", author_dids=["did:plc:tester"])
+    specs = coordinator.build_component_specs(config, python_executable="python-test")
+    reader = next(spec.command for spec in specs if spec.name == "reader")
+    publisher = next(spec.command for spec in specs if spec.name == "publisher-1")
     assert "--author-did" not in reader
+    assert publisher[publisher.index("--publication-scope") + 1] == "controlled"
+    assert publisher[publisher.index("--allowed-author-did") + 1] == "did:plc:tester"
 
 
-@pytest.mark.parametrize("case", ["dry_run", "input_override", "configured_input", "reader_disabled"])
-def test_labeling_scope_is_unrestricted_without_live_public_labeling(
-    tmp_path: Path, case: str
-) -> None:
+def test_unrestricted_scope_is_explicit_for_live_stream(tmp_path: Path) -> None:
     config = _live_stream_config(tmp_path)
-    input_override = None
-    if case == "dry_run":
-        config["publishers"]["dry_run"] = True
-    elif case == "input_override":
-        input_override = tmp_path / "event.jsonl"
-    elif case == "configured_input":
-        config["reader"]["input"] = str(tmp_path / "event.jsonl")
-    else:
-        config["reader"]["enabled"] = False
-    coordinator.validate_labeling_scope(config, input_override)
+    specs = coordinator.build_component_specs(config, python_executable="python-test")
+    command = next(spec.command for spec in specs if spec.name == "publisher-1")
+    assert command[command.index("--publication-scope") + 1] == "unrestricted"
 
 
-@pytest.mark.parametrize(
-    ("reader", "publishers", "error"),
-    [
-        ({"author_dids": []}, {}, "must not be empty"),
-        ({"author_dids": ["handle.bsky.social"]}, {}, "invalid"),
-        ({}, {"allow_public_labeling": "true"}, "must be a boolean"),
-    ],
-)
-def test_load_config_rejects_invalid_labeling_scope(
-    tmp_path: Path, reader: dict[str, Any], publishers: dict[str, Any], error: str
-) -> None:
-    config = _config(tmp_path, dry_run=True, **publishers)
-    config["reader"].update(reader)
-    path = tmp_path / "pipeline.json"
-    path.write_text(json.dumps(config), encoding="utf-8")
-    with pytest.raises(ValueError, match=error):
-        coordinator.load_config(path)
-
-
-def test_coordinator_main_refuses_unscoped_public_labeling_before_rectifying(
+def test_coordinator_refuses_legacy_live_before_rectification(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("SPOILER_LABELER_IDENTIFIER", "bot.test")
     monkeypatch.setenv("SPOILER_LABELER_APP_PASSWORD", SECRET)
+    config = _live_stream_config(tmp_path)
+    config["publishers"].pop("mode")
+    config["publishers"]["dry_run"] = False
     path = tmp_path / "pipeline.json"
-    path.write_text(json.dumps(_live_stream_config(tmp_path)), encoding="utf-8")
-
+    path.write_text(json.dumps(config), encoding="utf-8")
     assert coordinator.main(["--config", str(path)]) == 2
     error = capsys.readouterr().err
-    assert "reader.author_dids" in error and SECRET not in error
-    assert not (tmp_path / "posts.sqlite3.shards.json").exists(), "nothing starts"
+    assert "publishers.dry_run" in error and SECRET not in error
+    assert not (tmp_path / "posts.sqlite3.shards.json").exists()
 
 
 def test_live_specs_pass_settings_but_never_credentials(

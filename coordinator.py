@@ -56,7 +56,7 @@ class ComponentSpec:
 
 @dataclass(frozen=True, slots=True)
 class LivePublisherPolicy:
-    """Validated settings for ``publishers.dry_run: false``."""
+    """Validated settings for live publication."""
 
     settings: LiveLabelerSettings
     batch_size: int
@@ -67,6 +67,25 @@ class LivePublisherPolicy:
     retry_max_seconds: float
 
 
+def publishing_scope(publishers: dict[str, Any]) -> tuple[str, frozenset[str] | None]:
+    """Validate explicit publication scope; old live flags cannot enable publication."""
+    mode = publishers.get("mode", "dry-run")
+    if mode not in ("dry-run", "controlled", "unrestricted"):
+        raise ValueError("publishers.mode must be dry-run, controlled, or unrestricted")
+    if "dry_run" in publishers:
+        if publishers["dry_run"] is not True or "mode" in publishers:
+            raise ValueError("replace publishers.dry_run with publishers.mode")
+    if "allow_public_labeling" in publishers:
+        raise ValueError("replace publishers.allow_public_labeling with publishers.mode")
+    raw = publishers.get("author_dids")
+    dids = normalize_author_dids(raw)
+    if mode == "controlled" and dids is None:
+        raise ValueError("publishers.author_dids is required in controlled mode")
+    if mode != "controlled" and "author_dids" in publishers:
+        raise ValueError("publishers.author_dids is only valid in controlled mode")
+    return mode, dids
+
+
 def live_publisher_policy(config: dict[str, Any]) -> LivePublisherPolicy | None:
     """Validate live publishing settings; ``None`` when publishing is dry-run.
 
@@ -75,10 +94,8 @@ def live_publisher_policy(config: dict[str, Any]) -> LivePublisherPolicy | None:
     is limited. It also keeps each claimed batch inside its lease.
     """
     publishers = config["publishers"]
-    dry_run = publishers.get("dry_run", True)
-    if not isinstance(dry_run, bool):
-        raise ValueError("publishers.dry_run must be a boolean")
-    if dry_run or int(publishers.get("workers", 0)) == 0:
+    mode, _ = publishing_scope(publishers)
+    if mode == "dry-run" or int(publishers.get("workers", 0)) == 0:
         return None
     raw_live = publishers.get("live")
     settings = LiveLabelerSettings.from_config(raw_live)
@@ -138,37 +155,14 @@ def reader_reads_live_stream(
     return not configured_input and bool(reader.get("endpoints") or reader.get("endpoint"))
 
 
-def _allow_public_labeling(config: dict[str, Any]) -> bool:
-    allow_public = config["publishers"].get("allow_public_labeling", False)
-    if not isinstance(allow_public, bool):
-        raise ValueError("publishers.allow_public_labeling must be a boolean")
-    return allow_public
-
-
 def validate_labeling_scope(
     config: dict[str, Any],
     input_override: str | Path | None = None,
 ) -> None:
-    """Refuse to label arbitrary public posts unless explicitly allowed.
-
-    Live publishing with live Jetstream ingestion would label any author's post
-    that matches the configured rules. It therefore requires either a
-    non-empty ``reader.author_dids`` allowlist or an explicit
-    ``publishers.allow_public_labeling: true``.
-    """
-    author_dids = normalize_author_dids(config["reader"].get("author_dids"))
-    allow_public = _allow_public_labeling(config)
-    if (
-        live_publisher_policy(config) is not None
-        and reader_reads_live_stream(config, input_override)
-        and author_dids is None
-        and not allow_public
-    ):
-        raise ValueError(
-            "live publishing from live Jetstream would label any author's matching post; "
-            "set reader.author_dids to the controlled test accounts, or set "
-            "publishers.allow_public_labeling to true to label public posts deliberately"
-        )
+    """Validate publication scope independently of the input source."""
+    del input_override
+    normalize_author_dids(config["reader"].get("author_dids"))
+    publishing_scope(config["publishers"])
 
 
 def validate_live_environment(
@@ -223,7 +217,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
         )
     live_publisher_policy(config)
     normalize_author_dids(config["reader"].get("author_dids"))
-    _allow_public_labeling(config)
+    publishing_scope(config["publishers"])
     return config
 
 
@@ -357,8 +351,10 @@ def build_component_specs(
     else:
         # Only non-secret settings travel on the command line, which other
         # local users can read; credentials are inherited from the environment.
+        mode, allowed_dids = publishing_scope(publishers)
         mode_arguments = [
             "--live",
+            "--publication-scope", mode,
             "--pds-url", live.settings.pds_url,
             "--labeler-did", live.settings.labeler_did,
             "--service-id", live.settings.service_id,
@@ -370,6 +366,8 @@ def build_component_specs(
             "--retry-base-seconds", str(live.retry_base_seconds),
             "--retry-max-seconds", str(live.retry_max_seconds),
         ]
+        for did in sorted(allowed_dids or ()):
+            mode_arguments.extend(("--allowed-author-did", did))
         batch_size = live.batch_size
     for index in range(int(publishers["workers"])):
         label_database = label_databases[index % len(label_databases)]
@@ -742,8 +740,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    config = load_config(args.config)
     try:
+        config = load_config(args.config)
         validate_labeling_scope(config, args.input)
         validate_live_environment(config)
     except ValueError as error:

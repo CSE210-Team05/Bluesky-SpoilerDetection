@@ -13,6 +13,7 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import sys
@@ -27,6 +28,7 @@ from label_publisher.errors import (
     TransientPublicationError,
 )
 from spoiler_interface.spoiler_interface import ClaimedLabel, LabelJob, LabelQueue
+from Bluesky_interface.post_fetcher_interface import normalize_author_dids
 
 
 class LabelClient(Protocol):
@@ -99,6 +101,7 @@ def process_once(
     retry_max_seconds: float | None = None,
     per_job_budget_seconds: float | None = None,
     clock: Callable[[], float] = time.time,
+    author_dids: frozenset[str] | None = None,
 ) -> dict[str, float]:
     """Claim one batch and publish it.
 
@@ -119,6 +122,17 @@ def process_once(
     }
     for index, delivery in enumerate(claimed):
         job = delivery.job
+        if author_dids is not None:
+            match = re.fullmatch(
+                r"at://(did:(?:plc|web):[A-Za-z0-9._:%-]+)/app\.bsky\.feed\.post/([A-Za-z0-9._~:-]+)",
+                job.post_uri,
+            )
+            cid_is_valid = re.fullmatch(r"b[a-z2-7]{10,}", job.post_cid) is not None
+            if (match is None or match.group(1) not in author_dids
+                    or match.group(2) in (".", "..") or not cid_is_valid):
+                if queue.skip(job.job_id, worker_id, claim_token=delivery.claim_token):
+                    counts["skipped"] = counts.get("skipped", 0) + 1
+                continue
         if (
             per_job_budget_seconds is not None
             and clock() + per_job_budget_seconds > delivery.lease_until
@@ -195,6 +209,8 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="publish through Ozone; credentials come from the environment",
     )
+    parser.add_argument("--publication-scope", choices=("controlled", "unrestricted"))
+    parser.add_argument("--allowed-author-did", action="append")
     retry = parser.add_argument_group("retry policy (live mode)")
     retry.add_argument("--lease-seconds", type=float, default=60.0)
     retry.add_argument("--max-attempts", type=int, default=5)
@@ -225,6 +241,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.dry_run and not args.live:
         parser.error("choose --dry-run for local verification or --live to publish through Ozone")
+
+    try:
+        allowed_dids = normalize_author_dids(args.allowed_author_did)
+        if args.live and args.publication_scope is None:
+            raise ValueError("live publishing requires --publication-scope")
+        if args.publication_scope == "controlled" and allowed_dids is None:
+            raise ValueError("controlled publishing requires --allowed-author-did")
+        if args.publication_scope != "controlled" and allowed_dids is not None:
+            raise ValueError("allowed authors require controlled publishing")
+        if args.dry_run and args.publication_scope:
+            raise ValueError("publication scope is only valid with --live")
+    except ValueError as error:
+        parser.error(str(error))
 
     queue = LabelQueue(args.database)
     client: LabelClient
@@ -275,10 +304,13 @@ def main(argv: list[str] | None = None) -> int:
                 client,
                 args.worker_id,
                 batch_size=args.batch_size,
+                author_dids=allowed_dids,
                 **options,  # type: ignore[arg-type]
             )
         except PublisherHalt as halt:
             return _halt(halt.exit_code, halt.reason)
+        if counts.get("skipped", 0):
+            print(json.dumps({"controlled_skipped": counts["skipped"]}), flush=True)
         if args.once:
             print(json.dumps(counts))
             return 0
