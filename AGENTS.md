@@ -101,6 +101,11 @@ behavior to the owning interface and exercise it through that public API.
   the latest 50 messages per shard. History retention must not remove
   published-label idempotency records.
 - SQLite databases must be on local disk, not a network filesystem.
+- The coordinator takes a persistent advisory lock beside each configured queue
+  base path before rectification and holds it through shutdown. Do not remove
+  lock files while any coordinator may be running; old versions and direct
+  worker invocations do not honor these locks. Linux and macOS are supported;
+  unsupported systems fail startup rather than run without the protection.
 - Queue instances are process-local and retain idle WAL anchors to avoid
   checkpointing on every operation. Operation connections use `FULL`
   synchronization. Close queues and sharded facades before rectifying their

@@ -32,6 +32,14 @@ Changing a shard count triggers startup rectification. Stop all processes and
 allow the coordinator to complete this operation; do not edit shard manifests
 or move individual SQLite files manually.
 
+The coordinator locks each configured queue base path before rectification and
+holds those advisory locks until shutdown. A second coordinator sharing either
+queue fails startup. Lock files are persistent: do not delete them while any
+coordinator could be running, even if they appear empty. Older pipeline
+versions and workers started directly do not participate in this protection;
+stop them before starting a coordinator. Locking currently supports Linux and
+macOS; other operating systems fail startup.
+
 ### Spoiler tags
 
 The default detector rules are in `config/spoiler_tags.json`:
