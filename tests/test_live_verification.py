@@ -232,3 +232,19 @@ def test_request_urls_must_not_send_credentials_to_insecure_destinations():
     for unsafe in ("http://pds.example", "https://user:secret@pds.example", "https://pds.example/path"):
         with pytest.raises(ValueError):
             https_origin(unsafe)
+
+
+def test_session_routes_repo_requests_to_authenticated_pds():
+    from live_verification import session_pds
+    session = {"did": APPROVED, "didDoc": {"id": APPROVED, "service": [
+        {"id": "#atproto_pds", "type": "AtprotoPersonalDataServer",
+         "serviceEndpoint": "https://actual-pds.example"}]}}
+    assert session_pds(session, "https://bsky.social") == "https://actual-pds.example"
+    assert session_pds({"did": APPROVED}, "https://fallback.example") == "https://fallback.example"
+    session["didDoc"]["id"] = OTHER
+    with pytest.raises(ValueError):
+        session_pds(session, "https://fallback.example")
+    session["didDoc"]["id"] = APPROVED
+    session["didDoc"]["service"][0]["serviceEndpoint"] = "http://unsafe.example"
+    with pytest.raises(ValueError):
+        session_pds(session, "https://fallback.example")

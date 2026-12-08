@@ -101,6 +101,29 @@ def https_origin(value):
     return value.rstrip("/")
 
 
+def session_pds(session, fallback):
+    """Use the PDS in the authenticated DID document when one is supplied."""
+    document = session.get("didDoc")
+    if document is None:
+        return https_origin(fallback)
+    if not isinstance(document, dict) or document.get("id") != session.get("did"):
+        raise VerificationError("session DID document does not match the author")
+    services = document.get("service", [])
+    if not isinstance(services, list):
+        raise VerificationError("session DID document has invalid services")
+    matches = [item for item in services if isinstance(item, dict)
+               and item.get("id") in ("#atproto_pds", session["did"] + "#atproto_pds")
+               and item.get("type") == "AtprotoPersonalDataServer"]
+    if len(matches) > 1:
+        raise VerificationError("session DID document has multiple personal data servers")
+    if not matches:
+        return https_origin(fallback)
+    endpoint = matches[0].get("serviceEndpoint")
+    if not isinstance(endpoint, str):
+        raise VerificationError("session DID document has an invalid personal data server")
+    return https_origin(endpoint)
+
+
 def request_json(url, payload=None, token=None):
     """Perform one bounded request; do not expose server bodies or tokens on errors."""
     import json
@@ -421,7 +444,7 @@ def main(argv=None):
             did, token = result.get("did"), result.get("accessJwt")
             if not isinstance(did, str) or not did.startswith("did:") or not isinstance(token, str) or not token:
                 raise VerificationError("author session response is incomplete")
-            sessions.append({"did": did, "token": token, "pds": pds})
+            sessions.append({"did": did, "token": token, "pds": session_pds(result, pds)})
         check_configuration(config, sessions[0]["did"], sessions[1]["did"])
         report["author_dids"] = {"approved": sessions[0]["did"], "unapproved": sessions[1]["did"]}
         report["allowlists"] = {"reader": config["reader"]["author_dids"],
