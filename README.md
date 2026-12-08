@@ -166,7 +166,7 @@ Install the development dependencies, then run the same checks used by GitHub
 Actions:
 
 ```shell
-python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
+python -m pylint coordinator.py live_verification.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
 python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
 python -m pytest tests/performance -m performance -rA
 python -m mkdocs build --strict

@@ -180,3 +180,55 @@ backup and restore test.
 The tested pipeline release was commit
 `d8b93ed32ed7e7cb427b9a8ff1452c05edc816a5`; subsequent documentation-only
 changes are not evidence that another commit was deployed.
+
+## Automated controlled live test
+
+The explicit `spoiler-live-test` command creates **two public posts** on the
+existing controlled deployment. It does not start or reconfigure the pipeline.
+It prompts for each test author's app password without echoing it. Never use the
+pipeline service's labeler credentials as author credentials. Run the command
+only when the team has agreed to create the posts and observe the running VM.
+
+Use a checkout of the test branch on the VM with the package installed in a
+Python 3.11+ environment. The operator needs read access to the deployed config,
+service process metadata, and loopback metrics. The running deployment must
+use the configured systemd service and an unchanged, root-owned release. Confirm
+the deployed release and both allowlists before the run. Do not put app
+passwords on the command line or in chat.
+
+```shell
+spoiler-live-test \
+  --approved spoilerer210.bsky.social \
+  --unapproved YOUR_OTHER_CONTROLLED_ACCOUNT \
+  --label-service https://YOUR_OZONE_ORIGIN \
+  --report "$HOME/live-test-evidence.json"
+```
+
+The report must not already exist; use a fresh filename on each run. Supply
+`--approved-pds` or `--unapproved-pds` for authors hosted somewhere other than
+`https://bsky.social`. The command checks service identity and freshness,
+controlled mode and both author allowlists, and listens to public Jetstream
+before creating the posts. It records their original URIs and CIDs immediately.
+It checks for an exact CID-scoped active label and an acknowledged publication
+in the local dashboard, and observes the unapproved author for two minutes by
+default. Health is sampled during observation. The positive timeout defaults to
+five minutes; use `--help` for timeout options. The independently observed
+negative event and an advancing deployed source cursor provide evidence of the
+reader boundary. The separate publisher allowlist is tested with an isolated
+automated test; this live test does not route an unapproved post to it.
+
+A `verified` result is a bounded observation, not a guarantee about future
+labels. Any failed request, stale or unhealthy telemetry, missing event, service
+restart, changed configuration, or timeout is inconclusive. A real active label
+on the unapproved post is a failure. Reports contain public author identifiers,
+post URIs and CIDs, and operational observations, but no passwords or tokens.
+They are created mode `0600`; review before sharing. Subscriber warning display
+still requires manual confirmation in a subscribed client.
+
+The command never deletes posts or corrects labels. Preserve the report first,
+then delete the test posts manually if desired and use the
+[Ozone correction procedure](ozone-operator-runbook.md#6-correct-a-label) to
+retract a test label if needed. A request can time out after a server accepted
+it: if creation fails or the report is incomplete, inspect both author profiles
+before retrying so that an unrecorded public post is not overlooked. Do not
+remove or rewrite the pipeline's queues, manifests, or lock files.
