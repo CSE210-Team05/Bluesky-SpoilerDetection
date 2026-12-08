@@ -235,11 +235,12 @@ remove or rewrite the pipeline's queues, manifests, or lock files.
 
 ### Observed automated run (2026-12-08)
 
-The operator ran the command from a test-branch checkout against the already deployed
+The operator ran the command from test checkout commit
+`b51e55a4696f2227f78fc9be793879e7bc659439` against the already deployed
 pipeline release `d8b93ed32ed7e7cb427b9a8ff1452c05edc816a5`. The command
 reported `verified` at 23:36:45 UTC. This was a test-command run against the
-existing release, not a deployment of the test branch. The report does not
-record the test checkout commit, so it is not independently verified here.
+existing release, not a deployment of the test branch. The operator confirmed
+the test checkout commit separately with `git rev-parse HEAD`.
 
 - The approved author's [post](https://bsky.app/profile/spoilerer210.bsky.social/post/3n46z6k2wc72s)
   was observed on Jetstream, appeared in acknowledged publication evidence,
