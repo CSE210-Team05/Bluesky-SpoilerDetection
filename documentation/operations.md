@@ -262,7 +262,11 @@ row count, a simple tradeoff that may cost more on very large queues.
 
 `reader.author_dids` remains an independent optional ingestion filter. Omit it
 to ingest and classify posts from all authors in controlled mode. When set,
-the reader drops other authors before queueing and still advances the cursor.
+the reader drops other authors before queueing. It batches checkpoints for
+discarded events at roughly half-second intervals while events arrive, and
+flushes on clean shutdown or reconnect. An accepted post and its cursor are
+still committed together immediately. A crash can replay discarded events
+since the last checkpoint, and stream event totals can temporarily lag.
 This filter also applies to replay. Jetstream's legacy subscription does not
 provide the author filter required here, so the reader filters locally.
 

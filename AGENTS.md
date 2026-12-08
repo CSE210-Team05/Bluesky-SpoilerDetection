@@ -94,6 +94,9 @@ behavior to the owning interface and exercise it through that public API.
   reclaim under the same worker ID. The handoff adapter forwards that captured
   count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
+  With an author filter, discarded-event checkpoints may be batched; a crash
+  can replay discarded events since the last checkpoint. Preserve received
+  event counts when flushing a batch and never defer accepted post inserts.
 - `reader.author_dids` independently filters ingestion. Controlled publishing
   checks the author in the post AT URI at the publisher, including queued and
   replayed jobs. Skip unapproved or malformed identities with a valid claim;

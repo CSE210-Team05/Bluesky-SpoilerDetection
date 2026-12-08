@@ -106,6 +106,7 @@ remove queue files, manifests, or lock files as a rollback method.
 ```shell
 sudo systemctl stop spoiler-pipeline.service
 sudo ln -sfn /opt/spoiler-pipeline/releases/$COMMIT /opt/spoiler-pipeline/current
+sudo systemd-analyze verify /etc/systemd/system/spoiler-pipeline.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now spoiler-pipeline.service
 systemctl status spoiler-pipeline.service --no-pager

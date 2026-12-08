@@ -280,8 +280,11 @@ class PostQueue:
         sequence: int,
         source_event_at: float | None = None,
         now: float | None = None,
+        received_count: int = 1,
     ) -> int:
         """Durably insert jobs and advance the stream cursor atomically."""
+        if received_count < 1:
+            raise ValueError("received_count must be positive")
         timestamp = time.time() if now is None else now
         if any(job.stream_id != stream_id or job.sequence != sequence for job in jobs):
             raise ValueError("all jobs must belong to the checkpointed stream event")
@@ -339,10 +342,10 @@ class PostQueue:
                     INSERT INTO stream_health(
                         stream_id, connected, received_total, last_event_at,
                         source_event_at, updated_at
-                    ) VALUES (?, 1, 1, ?, ?, ?)
+                    ) VALUES (?, 1, ?, ?, ?, ?)
                     ON CONFLICT(stream_id) DO UPDATE SET
                         connected = 1,
-                        received_total = stream_health.received_total + 1,
+                        received_total = stream_health.received_total + excluded.received_total,
                         last_event_at = excluded.last_event_at,
                         source_event_at = COALESCE(
                             excluded.source_event_at,
@@ -350,7 +353,7 @@ class PostQueue:
                         ),
                         updated_at = excluded.updated_at
                     """,
-                    (stream_id, timestamp, source_event_at, timestamp),
+                    (stream_id, received_count, timestamp, source_event_at, timestamp),
                 )
                 if inserted:
                     connection.execute(
@@ -1084,6 +1087,7 @@ class ShardedPostQueue:
         sequence: int,
         source_event_at: float | None = None,
         now: float | None = None,
+        received_count: int = 1,
     ) -> int:
         shard = self.shards[0] if not jobs else self._shard_for_job(jobs[0])
         if any(self._shard_for_job(job) is not shard for job in jobs):
@@ -1094,6 +1098,7 @@ class ShardedPostQueue:
             sequence=sequence,
             source_event_at=source_event_at,
             now=now,
+            received_count=received_count,
         )
 
     def get_cursor(self, stream_id: str) -> int | None:
