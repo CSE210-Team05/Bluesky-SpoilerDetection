@@ -232,3 +232,35 @@ retract a test label if needed. A request can time out after a server accepted
 it: if creation fails or the report is incomplete, inspect both author profiles
 before retrying so that an unrecorded public post is not overlooked. Do not
 remove or rewrite the pipeline's queues, manifests, or lock files.
+
+### Observed automated run (2026-12-08)
+
+The operator ran the command from a test-branch checkout against the already deployed
+pipeline release `d8b93ed32ed7e7cb427b9a8ff1452c05edc816a5`. The command
+reported `verified` at 23:36:45 UTC. This was a test-command run against the
+existing release, not a deployment of the test branch. The report does not
+record the test checkout commit, so it is not independently verified here.
+
+- The approved author's [post](https://bsky.app/profile/spoilerer210.bsky.social/post/3n46z6k2wc72s)
+  was observed on Jetstream, appeared in acknowledged publication evidence,
+  and had an active `spoiler` label from
+  `did:plc:4yghks6ix2pdfkxwir4xl6ol` matching its original CID
+  `bafyreicj3ifoz5ptxfysi6xyqta5gda5cmhglukprnslxj24ian5t245f4`. The operator
+  independently confirmed the spoiler warning appeared in a subscribed client.
+- The separate unapproved author's [post](https://bsky.app/profile/unapprovedspoil210.bsky.social/post/3n46z6kcp3b2o)
+  was observed on Jetstream but had no active label during the 124.45-second
+  bounded observation. The reader and publisher configurations both excluded
+  that author's DID. The reader's upstream filter means this live observation
+  does not independently exercise the publisher guard; isolated automated tests
+  cover that boundary.
+- The report recorded 26 health samples. The reader was connected and caught
+  up, and publisher supervision reported `running` at the recorded start and
+  end snapshots. Configuration and detector-rule SHA-256 values were
+  `6ecfeb4a36a87c1e4431955acb06f5f51d74e32756ea5d75e09fa3b3a7c3f737` and
+  `7f3499509acc74128033958f3941fcc60073275cd1fb5b9dbdca40c6ae85c787`,
+  respectively. This single controlled run does not establish sustained
+  capacity or guarantee that an unapproved post can never receive a label.
+
+The operator retained the root-readable report at
+`/home/azureuser/live-test-evidence.json`. Post deletion and positive-label
+correction remain optional manual cleanup steps after recording the evidence.
