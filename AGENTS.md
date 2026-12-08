@@ -32,6 +32,10 @@ Jetstream reader
   -> publisher workers
 ```
 
+The Azure pipeline service and release workflow are documented in
+`documentation/azure-pipeline.md`; its systemd unit is in `deploy/`. The
+service runs independently of Ozone, with runtime state outside releases.
+
 `coordinator.py` is the operational entry point. It validates configuration,
 rectifies shard layouts, starts child processes, supervises restarts, serves the
 local dashboard, and coordinates shutdown.

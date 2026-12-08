@@ -1,0 +1,20 @@
+[Unit]
+Description=Bluesky spoiler detection pipeline
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=spoiler-pipeline
+Group=spoiler-pipeline
+WorkingDirectory=/opt/spoiler-pipeline/current
+EnvironmentFile=-/etc/spoiler-pipeline/credentials.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/spoiler-pipeline/current/.venv/bin/python /opt/spoiler-pipeline/current/coordinator.py --config /etc/spoiler-pipeline/pipeline.json
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target
