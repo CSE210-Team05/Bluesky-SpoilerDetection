@@ -152,3 +152,31 @@ is not evidence of successful live publication. Monitor disk growth and a
 halted publisher: the reader can continue accumulating durable work. Restore
 and disaster-recovery testing are separate work; this guide does not establish
 a backup policy.
+
+## Observed demo evidence (2026-12-08)
+
+On the temporary two-vCPU, 4-GiB VM, Ozone and PostgreSQL were already
+running under Docker Compose. The pipeline used one detector, one publisher,
+and one shard for each queue. Its service used about 76 MiB during a short
+controlled-feed observation; this is not a full-feed capacity measurement.
+
+The initial dry-run release encountered detector SQLite lock timeouts while
+the reader checkpointed every filtered event. The checkpoint-batching release
+resumed from the saved cursor and processed a fresh approved-author post:
+one ingestion, detection, label job, and simulated publication. Rollback to
+the earlier release and forward again preserved those totals. A VM reboot
+returned Docker, Caddy, PostgreSQL, Ozone, and the pipeline to running state;
+PostgreSQL reported healthy and the dry-run totals and stream cursor persisted.
+
+Controlled mode used separate queues, approved reader and publisher author
+DIDs, and a new [test post](https://bsky.app/profile/spoilerer210.bsky.social/post/3n46i7oowdc2u).
+The publisher retried twice before acknowledging the label; the reason was not
+available in the observed logs. The public label query returned a non-negated
+`spoiler` label matching the current post CID at 2026-12-08 18:32 UTC. The
+operator confirmed the warning appeared in a subscribed Bluesky client.
+This was one controlled test, not proof of sustained production capacity or a
+backup and restore test.
+
+The tested pipeline release was commit
+`d8b93ed32ed7e7cb427b9a8ff1452c05edc816a5`; subsequent documentation-only
+changes are not evidence that another commit was deployed.
