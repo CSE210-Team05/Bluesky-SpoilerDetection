@@ -9,8 +9,8 @@ must apply scheduled transitions automatically, and schedules must survive
 coordinator and worker restarts.
 
 This document records the goal and requirements for the feature. Scheduled
-classification is implemented; the broader controlled-time verification and
-final evidence remain for subsequent steps.
+classification and the controlled-time test matrix are implemented; the final
+documentation audit and evidence remain for subsequent steps.
 
 ## Current Behavior
 
@@ -22,8 +22,10 @@ configuration parser validates optional `scheduled_rules`, with parser and
 startup validation tests. The handoff forwards the post's stored `received_at`
 as classification evaluation time. Workers apply scheduled window eligibility
 for each item without reading the current clock or requiring a restart at a
-boundary. Focused boundary and transition tests exist; the broader backlog,
-replay, retry, and restart verification remains for later steps.
+boundary. Controlled tests cover boundaries, backlog, fresh and suppressed
+replay, retries, queue reopen, and shard rectification. A bounded POSIX
+coordinator restart check preserves a known unfinished item's intake context
+across the end boundary and verifies descendant cleanup after both runs.
 
 ## Required Behavior
 

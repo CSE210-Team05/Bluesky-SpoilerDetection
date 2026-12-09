@@ -4,6 +4,7 @@ from contextlib import closing
 from dataclasses import FrozenInstanceError
 import json
 from pathlib import Path
+import sqlite3
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -11,7 +12,8 @@ from typing import Any
 import pytest
 
 from spoiler_interface.rules import DetectorRules, ScheduledRule, load_rules
-from Bluesky_interface.post_fetcher_interface import PostJob, PostQueue
+from Bluesky_interface.post_fetcher_core.post_fetcher import PostReader, json_line_events
+from Bluesky_interface.post_fetcher_interface import PostJob, PostQueue, ShardedPostQueue, rectify_post_shards
 from spoiler_interface.spoiler_core import spoiler_detector
 from spoiler_interface.spoiler_core.spoiler_detector import KeywordSpoilerDetector, isSpoiler, load_detector
 from spoiler_interface.spoiler_interface import LabelQueue, PostIdentifier, SpoilerItem, SpoilerWorkerInterface
@@ -282,7 +284,7 @@ def test_one_worker_evaluates_each_stored_intake_and_applies_transitions(
         with SpoilerWorkerInterface(
             posts, labels, "window-worker", label_value=detector.label_value, detector_version=detector.version,
         ) as worker:
-            for sequence, received_at in enumerate((9.0, 10.0, 19.0, 20.0), start=1):
+            for sequence, received_at in enumerate((9.0, 10.0, 11.0, 19.0, 20.0, 21.0), start=1):
                 if not batch:
                     clock[0] = received_at
                 job = PostJob.create(
@@ -294,18 +296,195 @@ def test_one_worker_evaluates_each_stored_intake_and_applies_transitions(
                 assert posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=sequence) == 1
                 if not batch:
                     counts = spoiler_detector.process_once(worker, detector)
-                    assert counts == {"claimed": 1, "positive": int(sequence in (2, 3)),
-                                      "negative": int(sequence in (1, 4)), "failed": 0}
+                    assert counts == {"claimed": 1, "positive": int(sequence in (2, 3, 4)),
+                                      "negative": int(sequence in (1, 5, 6)), "failed": 0}
                     worker.flush()
             if batch:
-                assert spoiler_detector.process_once(worker, detector, batch_size=4) == {
-                    "claimed": 4, "positive": 2, "negative": 2, "failed": 0,
+                assert spoiler_detector.process_once(worker, detector, batch_size=6) == {
+                    "claimed": 6, "positive": 3, "negative": 3, "failed": 0,
                 }
-            assert worker.flush() == {"positive": 2, "negative": 2, "failed": 0}
-        assert posts.metrics()["acknowledged_total"] == 4
+            assert worker.flush() == {"positive": 3, "negative": 3, "failed": 0}
+        assert posts.metrics()["acknowledged_total"] == 6
         jobs = [delivery.job for delivery in labels.claim("observer", limit=10)]
-        assert len(jobs) == labels.metrics()["enqueued_total"] == 2
-        assert {job.post_cid for job in jobs} == {"cid-2", "cid-3"}
-        assert {job.pipeline_started_at for job in jobs} == {10.0, 19.0}
+        assert len(jobs) == labels.metrics()["enqueued_total"] == 3
+        assert {job.post_cid for job in jobs} == {"cid-2", "cid-3", "cid-4"}
+        assert {job.pipeline_started_at for job in jobs} == {10.0, 11.0, 19.0}
         assert {job.label_value for job in jobs} == {"cw"}
         assert {job.detector_version for job in jobs} == {"window-worker-v1"}
+
+
+def _window_detector(tmp_path: Path) -> KeywordSpoilerDetector:
+    return load_detector(_save(tmp_path, {
+        "tags": [], "label_value": "spoiler", "version": "controlled-time-v1",
+        "scheduled_rules": [_rule(starts_at="1970-01-01T00:00:10Z", ends_at="1970-01-01T00:00:20Z")],
+    }))
+
+
+def _timed_job(received_at: float, sequence: int = 1) -> PostJob:
+    return PostJob.create(
+        stream_id="controlled-window", sequence=sequence, operation_index=0,
+        post_uri=f"at://did:plc:fixture/app.bsky.feed.post/{sequence}",
+        post_cid=f"cid-{sequence}", author_did="did:plc:fixture",
+        text="example movie", created_at="1970-01-01T00:00:01Z", received_at=received_at,
+    )
+
+
+def _old_replay_event(cursor: int = 1_000_000, rkey: str = "replayed") -> dict[str, Any]:
+    return {
+        "kind": "commit", "time_us": cursor, "did": "did:plc:fixture",
+        "commit": {"operation": "create", "collection": "app.bsky.feed.post", "rkey": rkey,
+                   "cid": "replay-cid", "record": {"text": "example movie",
+                                                   "createdAt": "1970-01-01T00:00:01Z"}},
+    }
+
+
+@pytest.mark.parametrize(("received_at", "processing_at", "expected"), [
+    (9.0, 15.0, False), (9.0, 25.0, False), (10.0, 25.0, True),
+    (19.0, 25.0, True), (20.0, 25.0, False),
+])
+def test_backlog_crossing_boundaries_uses_only_stored_intake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, received_at: float, processing_at: float, expected: bool,
+) -> None:
+    detector = _window_detector(tmp_path)
+    monkeypatch.setattr(time, "time", lambda: processing_at)
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = _timed_job(received_at)
+        assert posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1, now=received_at) == 1
+        with SpoilerWorkerInterface(posts, labels, "backlog", label_value="spoiler", detector_version=detector.version) as worker:
+            item = worker.get_items()[0]
+            assert item.evaluation_time == received_at
+            assert isSpoiler(item, detector) == (item.id, expected)
+            worker.submit_result(item.id, expected)
+            worker.flush()
+        assert posts.metrics()["acknowledged_total"] == 1
+        assert labels.metrics()["enqueued_total"] == int(expected)
+        if expected:
+            assert labels.claim("observer")[0].job.pipeline_started_at == received_at
+
+
+@pytest.mark.parametrize(("received_at", "expected"), [(9.0, False), (15.0, True), (21.0, False)])
+def test_fresh_replay_uses_intake_clock_instead_of_old_source_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, received_at: float, expected: bool,
+) -> None:
+    detector = _window_detector(tmp_path)
+    clock = [received_at]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    replay = tmp_path / "events.jsonl"
+    replay.write_text(json.dumps(_old_replay_event()) + "\n", encoding="utf-8")
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        with replay.open(encoding="utf-8") as source:
+            assert PostReader(posts, "replay-window").run(json_line_events(source)) == 1
+        assert posts.get_cursor("replay-window") == 1_000_000
+        clock[0] = 25.0
+        with SpoilerWorkerInterface(posts, labels, "replay", label_value="spoiler", detector_version=detector.version) as worker:
+            item = worker.get_items()[0]
+            assert item.evaluation_time == received_at
+            assert isSpoiler(item, detector) == (item.id, expected)
+            worker.submit_result(item.id, expected)
+            worker.flush()
+        assert posts.metrics()["ingested_total"] == posts.metrics()["acknowledged_total"] == 1
+        assert labels.metrics()["enqueued_total"] == int(expected)
+
+
+def test_cursor_suppressed_replays_keep_pending_intake_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    detector = _window_detector(tmp_path)
+    clock = [15.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        reader = PostReader(posts, "cursor-window")
+        assert reader.process_event(_old_replay_event()) == 1
+        clock[0] = 25.0
+        assert reader.process_event(_old_replay_event()) == 0
+        assert reader.process_event(_old_replay_event(999_999, "unseen-but-old")) == 0
+        assert posts.get_cursor("cursor-window") == 1_000_000
+        assert posts.metrics()["ingested_total"] == posts.metrics()["available"] == 1
+        with SpoilerWorkerInterface(posts, labels, "cursor", label_value="spoiler", detector_version=detector.version) as worker:
+            items = worker.get_items(limit=10)
+            assert len(items) == 1 and items[0].evaluation_time == 15.0
+            worker.submit_result(*isSpoiler(items[0], detector))
+            assert worker.flush() == {"positive": 1, "negative": 0, "failed": 0}
+        assert posts.metrics()["acknowledged_total"] == labels.metrics()["enqueued_total"] == 1
+
+
+def _post_schema(database: Path) -> tuple:
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+        return tuple(connection.execute("PRAGMA table_info(post_jobs)"))
+
+
+def test_reopen_existing_unscheduled_queues_and_reload_rules_preserves_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [15.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    post_path, label_path = tmp_path / "posts.sqlite3", tmp_path / "labels.sqlite3"
+    # Seed the ordinary pre-scheduling schema through its public interface.
+    with closing(PostQueue(post_path)) as posts, closing(LabelQueue(label_path)) as labels:
+        job = _timed_job(15.0)
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=1)
+        original_schema = _post_schema(post_path)
+        detector = _window_detector(tmp_path)
+        saved_rules = (tmp_path / "tags.json").read_bytes()
+        with SpoilerWorkerInterface(posts, labels, "before-restart", label_value="spoiler",
+                                    detector_version=detector.version, retry_delay_seconds=0) as worker:
+            original = worker.get_items()[0]
+            assert isSpoiler(original, detector) == (original.id, True)
+            # Leave the known item unfinished; close returns it for redelivery.
+        assert posts.metrics()["acknowledged_total"] == labels.metrics()["enqueued_total"] == 0
+    clock[0] = 25.0
+    reloaded = load_detector(tmp_path / "tags.json")
+    assert reloaded.scheduled_rules == detector.scheduled_rules
+    with closing(PostQueue(post_path, migrate=False)) as posts, closing(LabelQueue(label_path, migrate=False)) as labels:
+        with SpoilerWorkerInterface(posts, labels, "after-restart", label_value="spoiler", detector_version=reloaded.version) as worker:
+            item = worker.get_items()[0]
+            assert item == original and item.evaluation_time == 15.0
+            worker.submit_result(*isSpoiler(item, reloaded))
+            assert worker.flush() == {"positive": 1, "negative": 0, "failed": 0}
+        assert posts.metrics()["ingested_total"] == posts.metrics()["acknowledged_total"] == 1
+        delivery = labels.claim("publisher")[0]
+        assert delivery.job.pipeline_started_at == 15.0
+        assert labels.acknowledge(delivery.job.job_id, "publisher", claim_token=delivery.claim_token)
+    assert _post_schema(post_path) == original_schema
+    assert (tmp_path / "tags.json").read_bytes() == saved_rules
+    with closing(LabelQueue(label_path, migrate=False)) as labels:
+        assert not labels.enqueue(delivery.job)
+        assert labels.metrics()["enqueued_total"] == labels.metrics()["published_total"] == 1
+        assert labels.recent_spoilers()[0]["text"] == job.text
+
+
+def test_post_shard_rectification_preserves_scheduled_context_and_outcomes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [9.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    detector = _window_detector(tmp_path)
+    base = tmp_path / "posts.sqlite3"
+    with closing(PostQueue(base)) as posts:
+        jobs = [_timed_job(timestamp, sequence) for sequence, timestamp in enumerate((9.0, 10.0, 19.0, 20.0), start=1)]
+        for job in jobs:
+            clock[0] = job.received_at
+            posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence)
+        schema = _post_schema(base)
+        assert len(posts.claim("stopped-generation", limit=10, now=25, lease_seconds=60)) == 4
+    clock[0] = 30.0
+    paths = rectify_post_shards(base, 2)
+    assert all(_post_schema(path) == schema for path in paths)
+    clock[0] = 40.0
+    observed: dict[str, bool] = {}
+    with closing(ShardedPostQueue(paths, migrate=False)) as sharded, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        for index, shard in enumerate(sharded.shards):
+            with SpoilerWorkerInterface(shard, labels, f"shard-{index}", label_value="spoiler", detector_version=detector.version) as worker:
+                for item in worker.get_items(limit=10):
+                    original = next(job for job in jobs if job.job_id == item.id.job_id)
+                    assert item.evaluation_time == original.received_at
+                    identifier, decision = isSpoiler(item, detector)
+                    observed[identifier.post_cid] = decision
+                    worker.submit_result(identifier, decision)
+                worker.flush()
+        assert observed == {"cid-1": False, "cid-2": True, "cid-3": True, "cid-4": False}
+        assert sharded.get_cursor("controlled-window") == 4
+        assert sharded.metrics()["ingested_total"] == sharded.metrics()["acknowledged_total"] == 4
+        published = labels.claim("observer", limit=10)
+        assert len(published) == labels.metrics()["enqueued_total"] == 2
+        assert {delivery.job.pipeline_started_at for delivery in published} == {10.0, 19.0}
