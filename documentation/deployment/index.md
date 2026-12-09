@@ -84,8 +84,7 @@ the exact version matters.
 
 As recorded in the runbook, Azure allowed HTTP and HTTPS from anywhere. On
 2026-12-08 the team added a temporary rule allowing SSH from any IP address;
-SSH key authentication still applies, and the VM owner should remove the rule
-when it is no longer needed.
+SSH key authentication still applies.
 
 ## Why one VM, two services
 

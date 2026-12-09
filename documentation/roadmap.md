@@ -103,8 +103,6 @@ Confirm these with the VM or service owner before relying on them:
   not recorded in these docs.
 - **Ozone signing key and admin password locations.** Not recorded; see
   [secrets handling](deployment/secrets.md).
-- **The temporary any-IP SSH rule.** Whether it has been removed is not
-  recorded.
 
 ## Documentation and configuration mismatches
 

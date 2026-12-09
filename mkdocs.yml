@@ -32,6 +32,7 @@ nav:
       - Controlled live test: deployment/deployment-live-test.md
       - Evidence index: evidence.md
       - Ozone publication evidence: ozone/ozone-publication-evidence.md
+      - Scheduled rule evidence: scheduled-rules-evidence.md
       - Automatic detection evidence: automatic-detection-evidence.md
   - Roadmap and open items: roadmap.md
 

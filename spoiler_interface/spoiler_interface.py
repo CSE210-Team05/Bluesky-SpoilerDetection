@@ -1164,10 +1164,14 @@ class PostIdentifier:
 
 @dataclass(frozen=True, slots=True)
 class SpoilerItem:
-    """The complete input contract exposed to spoiler-classification code."""
+    """Classification input with the stored intake time for queued posts.
+
+    Legacy unscheduled inputs may omit ``evaluation_time``.
+    """
 
     id: PostIdentifier
     text: str
+    evaluation_time: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1269,7 +1273,11 @@ class SpoilerWorkerInterface:
                 )
                 self._inflight[identifier] = delivery
                 self._outstanding += 1
-                items.append(SpoilerItem(id=identifier, text=delivery.job.text))
+                items.append(SpoilerItem(
+                    id=identifier,
+                    text=delivery.job.text,
+                    evaluation_time=delivery.job.received_at,
+                ))
         return items
 
     def _take_delivery(self, identifier: PostIdentifier) -> ClaimedPost:

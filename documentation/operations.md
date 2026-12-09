@@ -59,7 +59,7 @@ that are not about media, so expect some false positives.
 
 | Field | Purpose | Default if omitted |
 | --- | --- | --- |
-| `tags` | Array of strings to match using the [classification rule](pipeline.md#classification-rule). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array produces no positives. | Required |
+| `tags` | Unscheduled keywords to match using the [classification rule](pipeline.md#classification-rule). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array disables unscheduled matching; eligible scheduled rules can still match. | Required |
 | `label_value` | Label value stored on every positive label job, independent of the matching tag. | `spoiler` |
 | `version` | Detector version stored on positive label jobs. Set it explicitly to identify the configured rules. | `keyword-v1` |
 
@@ -90,7 +90,125 @@ the detector defaults to `keyword-v1`; both default `label_value` to `spoiler`.
 Detector rules are loaded once at worker startup. The gateway re-reads the
 file on each snapshot refresh, normally about every 0.5 seconds, and the browser
 polls once per second. A failed refresh retains the last good snapshot. Thus
-the dashboard values cannot confirm the rules already loaded by a worker.
+the dashboard values cannot confirm the rules already loaded by a worker or a
+queued post's eligibility. The displayed tags come only from top-level `tags`;
+the dashboard does not display `scheduled_rules` or their current eligibility.
+
+### Scheduled rule configuration
+
+The coordinator and detector workers validate tag files through the public
+`spoiler_interface.rules.load_rules()` parser. Invalid schedules are rejected
+before queues are prepared, including dry-run starts. The detector evaluates
+scheduled windows for each post using the intake-time policy below. Window
+transitions are automatic; editing the saved file still requires a restart.
+
+The tag-file format accepts an optional `scheduled_rules` array. Omitting
+it or using an empty array means no scheduled rules. The existing top-level
+`tags`, `label_value`, and `version` keep their current behavior and defaults.
+Top-level tags remain unscheduled, and every positive result uses the file's
+`label_value`. Scheduled matches also use that same label value.
+
+Each scheduled rule must contain exactly these three fields; missing or unknown
+fields are invalid:
+
+| Field | Required value |
+| --- | --- |
+| `tags` | Non-empty array of keyword strings. Trim surrounding whitespace, drop blanks, and remove exact duplicates while preserving order. At least one keyword must remain. |
+| `starts_at` | Timezone-aware start timestamp in the format below. |
+| `ends_at` | Timezone-aware end timestamp in the format below, strictly later than `starts_at` after UTC conversion. |
+
+Timestamps use whole-second RFC 3339: `YYYY-MM-DDTHH:MM:SS` followed by `Z`
+or a numeric offset `±HH:MM`, such as `-08:00`. Use an uppercase `T` separator
+and uppercase `Z` for UTC. Missing timezone information, fractional seconds,
+leap seconds, and invalid dates or offsets are rejected. Normalize both times
+to UTC; the resulting dates must be within UTC years 0001–9999. The parser
+stores boundaries as integer UTC Unix seconds, preserving distinct
+whole-second boundaries throughout this range. Validation errors name the rule
+index and offending field, such as `scheduled_rules[0].starts_at`.
+
+For example, a custom tag file can define these rules. Their eligibility
+policy is described below. The repository's default `config/spoiler_tags.json`
+stays as shown above.
+
+```json
+{
+  "tags": ["spoiler"],
+  "label_value": "spoiler",
+  "version": "keyword-v2",
+  "scheduled_rules": [
+    {
+      "tags": ["example movie", "example finale"],
+      "starts_at": "2026-12-10T18:00:00-08:00",
+      "ends_at": "2026-12-24T18:00:00-08:00"
+    }
+  ]
+}
+```
+
+The example's `2026-12-10T18:00:00-08:00` start is the same instant as
+`2026-12-11T02:00:00Z`; its end normalizes to `2026-12-25T02:00:00Z`.
+To match only within scheduled windows, keep the required top-level `tags`
+array and set it to `[]` in the custom file.
+
+### Scheduled evaluation time
+
+Scheduled classification uses `PostJob.received_at` as `evaluation_time`.
+This is the Unix timestamp captured at first intake and stored with the post
+job. The policy applies to both live Jetstream and JSON Lines replay. A newly
+accepted replay job uses its replay intake time, regardless of the post's
+`createdAt` or Jetstream `time_us`. The post's `createdAt` remains metadata;
+Jetstream `time_us` retains its cursor and source-lag purposes.
+
+The timestamp handoff is implemented: queued `SpoilerItem` values carry the
+stored `received_at` as `evaluation_time`, and `isSpoiler()` forwards it to the
+detector. Unscheduled inputs retain two-argument construction and may omit the
+time. A detector with schedules requires a finite integer or float timestamp;
+missing times, booleans, non-numeric values, and non-finite floats are rejected,
+even if the text also matches an unscheduled tag. Classification never replaces
+the supplied time with the current clock.
+
+A rule is eligible when `starts_at <= evaluation_time < ends_at`, after
+UTC normalization: the start is inclusive and the end is exclusive. Eligibility
+allows ordinary keyword matching; a post still needs a matching keyword to
+produce a positive result. Existing unscheduled tags stay active. Matches follow
+configuration order: unscheduled tags first, then eligible scheduled rules and
+their tags. Exact duplicate matches are removed. Overlapping rules still
+produce one decision and use the same label value. The post URI, CID, and label
+value determine label identity; a rule's window or matching keyword does not
+create a separate logical label job.
+
+Queue residence, retries, and expired-lease redelivery retain the first stored
+`received_at`. Processing time must not replace it. Duplicate insertion of the
+same job keeps its first stored timestamp. Events at or below the stored stream
+cursor are skipped and create no new work, while already queued jobs keep their
+original intake context.
+
+For the example window above, the UTC start is `2026-12-11T02:00:00Z` and the
+UTC end is `2026-12-25T02:00:00Z`:
+
+| Scenario | Scheduled-rule eligibility |
+| --- | --- |
+| Received at `2026-12-11T01:59:59Z`, processed after the start | Ineligible: intake was before the window. |
+| Received at `2026-12-11T02:00:00Z`, processed or retried after the end | Eligible: intake was inside the window, including its start. |
+| Received at `2026-12-25T01:59:59Z`, processed after the end | Eligible: intake was still before the end. |
+| Received at `2026-12-25T02:00:00Z` | Ineligible: intake was at the exclusive end. |
+| Received at `2026-12-25T02:00:01Z` | Ineligible: intake was after the window. |
+| A previously unseen event with old `createdAt` and `time_us` values is accepted by replay inside the window | Eligible: fresh replay intake determines eligibility. |
+| The same replay event arrives again at or below the saved cursor | Skipped: no new job or replacement intake timestamp. |
+
+Retain the saved tag file across coordinator and worker restarts. Workers
+load it once at startup and compile all keyword patterns once. They evaluate
+windows for each item, so newly received posts reflect window transitions
+automatically. File edits still use the stop, edit, restart procedure below.
+Keep the file unchanged while draining
+work whose results must remain reproducible; timestamp preservation alone does
+not preserve decisions if the rules change.
+
+The existing timestamp persistence and shard-rectification paths in
+`Bluesky_interface/post_fetcher_interface.py` already preserve `received_at`.
+This implementation needs no database migration. Schedules control detection
+eligibility; they do not expire or retract labels already published. Publisher
+retries use the durable label job and do not evaluate schedules again.
 
 ### Applying rule changes and recording configuration
 
@@ -103,15 +221,18 @@ Workers load rules at startup. Apply rule changes with a coordinator restart:
 3. Record the selected pipeline and tag-file paths and the normalized detector
    configuration for verification: the ordered `tags` after trimming, dropping
    blanks, and removing exact duplicates, plus the effective `label_value` and
-   `version`, including defaults described above. Retain this record with the
+   `version`, including defaults described above. For each scheduled rule,
+   record its normalized ordered tags and integer UTC start/end seconds in
+   configuration order. Retain this record with the
    verification results.
 4. Start the coordinator again with the same pipeline configuration. For the
    custom configuration above, use
    `python coordinator.py --config pipeline-custom.json`.
 
 Keep the tag file unchanged from recording its configuration through the end
-of verification so every worker loads the same rules. Hot reload and scheduled
-rule changes are separate work; a dashboard refresh does not reload workers.
+of verification so every worker loads the same rules. Window transitions use
+the saved rules without reloading the file. Hot reload of file edits remains
+separate work; a dashboard refresh does not reload workers.
 
 ## Dashboard and health
 
