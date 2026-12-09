@@ -214,7 +214,7 @@ compatible.
    decision, one logical label job, and descendant cleanup after both runs.
    Use no live labeler or files under `data/`.
 
-### 7. Update Documentation
+### 7. Update Documentation — DONE
 
 1. Update `documentation/operations.md` with the configuration example, UTC
    conversion, inclusive start, exclusive end, intake-time policy, backlog and
