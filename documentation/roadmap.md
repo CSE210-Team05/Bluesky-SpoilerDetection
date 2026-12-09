@@ -16,7 +16,6 @@ them as available.
 
 | Feature | Issue | Branches | Notes |
 | --- | --- | --- | --- |
-| Scheduled spoiler rules: keyword rules that apply only within a time window | [#31](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/issues/31) | `31-feat-schedule-spoilers-in-advance` (integration) and `codex/issue-31-step-1-configuration` through `codex/issue-31-step-8-scheduling-evidence` | Changes the detector, its configuration, and the architecture, operations, pipeline, and quality-gate docs. When it merges, the detection rules documentation will be updated. |
 | Spoiler preference guidance: how **Warn** and **Hide** behave for subscribers | [#21](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/issues/21) | `feat/hide-or-warn-spoilers` | Adds a preferences page and two screen recordings. The **Hide** setting has not been tested in any merged evidence. |
 
 The branches `TA-features` and `agent-context` are also unmerged. Both are
@@ -50,6 +49,13 @@ in the code:
 - **Creates only.** The reader processes new posts only. An edited post gets a
   new CID that is never classified, and its existing label stays on the
   original version.
+- **Rule edits need a restart.** Detectors load the tag file once. Scheduled
+  windows open and close on their own, but any edit to the file needs a
+  coordinator restart; hot reload is not implemented. See
+  [Detection rules](architecture/detection.md#restarts-and-edits).
+- **Scheduled rules are invisible on the dashboard.** It shows only the
+  top-level tags, not scheduled windows or whether they are currently
+  eligible.
 - **Detection retries are fixed.** Detector workers dead-letter a post after
   five attempts; the limit is not configurable in `config/pipeline.json`.
 - **Author filtering happens locally.** With `reader.author_dids` set, the

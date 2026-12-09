@@ -34,6 +34,57 @@ gaps, on the [roadmap](../roadmap.md).
     interface, which records a negation. The pipeline has no correction
     command. See the [operator runbook](../ozone/ozone-operator-runbook.md#6-correct-a-label).
 
+## Scheduled detection rules
+
+The design for scheduled rules
+([issue #31](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/issues/31))
+is recorded in
+[`DESIGN.md`](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/blob/main/DESIGN.md)
+at the repository root, which also lists the eight implementation steps, all
+marked done. Its main decisions:
+
+**Schedules control eligibility, nothing else.**
+:   A scheduled rule decides whether its keywords are checked for a post. It
+    does not expire or retract labels already published, and it does not
+    change label identity (post URI, CID, and label value).
+
+**Half-open windows in UTC.**
+:   Times must carry a timezone and are normalized to UTC. A rule is eligible
+    when `start <= evaluation_time < end`, so the start is included and the
+    end is not. Invalid windows are rejected at startup.
+
+**Intake time is the evaluation time.**
+:   One policy covers live, queued, retried, and replayed posts: use the
+    `received_at` timestamp stored when the post was first accepted, never
+    the processing time, the post's `createdAt`, or Jetstream's `time_us`. A
+    retry that crosses a window boundary therefore cannot change the
+    decision.
+
+**No clock in classification.**
+:   The detector receives the evaluation time as an argument and never reads
+    the current time, which keeps it pure and makes boundaries testable with
+    a controlled clock.
+
+**Automatic transitions, manual edits.**
+:   Workers load the rule file once and check windows for each post, so a
+    window opening or closing needs no restart. Editing the file still uses
+    the existing stop, edit, restart procedure.
+
+**Compatibility.**
+:   Existing unscheduled tag files keep working unchanged. The feature reuses
+    the existing `received_at` column and the existing rectification path,
+    so it needed no database migration. The queue guarantees, including the
+    positive handoff order, are unchanged.
+
+**Evidence without a new gate.**
+:   Throughput with a scheduled rule is measured in CI as supplementary
+    evidence and does not change the required throughput gate; see
+    [Quality gates](../quality-gates.md#supplementary-scheduled-measurement)
+    and [Scheduled rule evidence](../scheduled-rules-evidence.md).
+
+How the rules behave is described in
+[Detection rules](detection.md#scheduled-rules).
+
 ## Still open
 
 **Reader failover.**
