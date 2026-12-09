@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import json
 from datetime import datetime, timezone
@@ -16,6 +17,11 @@ import time
 from typing import Any, Mapping, Sequence
 from urllib.request import urlopen
 import webbrowser
+
+try:
+    import fcntl
+except ImportError:  # Windows has no POSIX flock.
+    fcntl = None
 
 from Bluesky_interface.post_fetcher_interface import (
     PostQueue,
@@ -729,24 +735,24 @@ class Coordinator:
         self.processes.clear()
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Start and supervise the spoiler pipeline")
-    parser.add_argument("--config", type=Path, default=Path("config/pipeline.json"))
-    parser.add_argument("--input", type=Path, help="override reader JSON Lines input")
-    parser.add_argument(
-        "--max-events",
-        type=int,
-        help="live smoke test: stop after this many Jetstream messages",
-    )
-    args = parser.parse_args(argv)
+@contextmanager
+def queue_locks(paths: Sequence[Path]):
+    """Hold one persistent advisory lock per logical queue on local disk."""
+    if fcntl is None:
+        raise RuntimeError("queue locking requires Linux or macOS")
+    lock_paths = sorted({Path(str(path.resolve()) + ".lock") for path in paths})
+    with ExitStack() as stack:
+        for lock_path in lock_paths:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_file = stack.enter_context(lock_path.open("a+", encoding="utf-8"))
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise RuntimeError(f"queue lock is already held: {lock_path}") from error
+        yield
 
-    try:
-        config = load_config(args.config)
-        validate_labeling_scope(config, args.input)
-        validate_live_environment(config)
-    except ValueError as error:
-        print(f"[coordinator] {error}", file=sys.stderr, flush=True)
-        return 2
+
+def _run_pipeline(config: dict[str, Any], args: argparse.Namespace) -> int:
     databases = config["databases"]
     post_database_base = Path(_path_argument(databases["posts"]))
     print(
@@ -791,6 +797,35 @@ def main(argv: list[str] | None = None) -> int:
         status_path=status_file_path(config),
     )
     return coordinator.run()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Start and supervise the spoiler pipeline")
+    parser.add_argument("--config", type=Path, default=Path("config/pipeline.json"))
+    parser.add_argument("--input", type=Path, help="override reader JSON Lines input")
+    parser.add_argument(
+        "--max-events",
+        type=int,
+        help="live smoke test: stop after this many Jetstream messages",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        config = load_config(args.config)
+        validate_labeling_scope(config, args.input)
+        validate_live_environment(config)
+    except ValueError as error:
+        print(f"[coordinator] {error}", file=sys.stderr, flush=True)
+        return 2
+    databases = config["databases"]
+    paths = [Path(_path_argument(databases[name])) for name in ("posts", "labels")]
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(queue_locks(paths))
+        except (OSError, RuntimeError) as error:
+            print(f"[coordinator] queue lock error: {error}", file=sys.stderr, flush=True)
+            return 2
+        return _run_pipeline(config, args)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,10 @@ Jetstream reader
   -> publisher workers
 ```
 
+The Azure pipeline service and release workflow are documented in
+`documentation/azure-pipeline.md`; its systemd unit is in `deploy/`. The
+service runs independently of Ozone, with runtime state outside releases.
+
 `coordinator.py` is the operational entry point. It validates configuration,
 rectifies shard layouts, starts child processes, supervises restarts, serves the
 local dashboard, and coordinates shutdown.
@@ -90,6 +94,9 @@ behavior to the owning interface and exercise it through that public API.
   reclaim under the same worker ID. The handoff adapter forwards that captured
   count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
+  With an author filter, discarded-event checkpoints may be batched; a crash
+  can replay discarded events since the last checkpoint. Preserve received
+  event counts when flushing a batch and never defer accepted post inserts.
 - `reader.author_dids` independently filters ingestion. Controlled publishing
   checks the author in the post AT URI at the publisher, including queued and
   replayed jobs. Skip unapproved or malformed identities with a valid claim;
@@ -101,6 +108,11 @@ behavior to the owning interface and exercise it through that public API.
   the latest 50 messages per shard. History retention must not remove
   published-label idempotency records.
 - SQLite databases must be on local disk, not a network filesystem.
+- The coordinator takes a persistent advisory lock beside each configured queue
+  base path before rectification and holds it through shutdown. Do not remove
+  lock files while any coordinator may be running; old versions and direct
+  worker invocations do not honor these locks. Linux and macOS are supported;
+  unsupported systems fail startup rather than run without the protection.
 - Queue instances are process-local and retain idle WAL anchors to avoid
   checkpointing on every operation. Operation connections use `FULL`
   synchronization. Close queues and sharded facades before rectifying their

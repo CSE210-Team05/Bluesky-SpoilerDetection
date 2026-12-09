@@ -32,6 +32,14 @@ Changing a shard count triggers startup rectification. Stop all processes and
 allow the coordinator to complete this operation; do not edit shard manifests
 or move individual SQLite files manually.
 
+The coordinator locks each configured queue base path before rectification and
+holds those advisory locks until shutdown. A second coordinator sharing either
+queue fails startup. Lock files are persistent: do not delete them while any
+coordinator could be running, even if they appear empty. Older pipeline
+versions and workers started directly do not participate in this protection;
+stop them before starting a coordinator. Locking currently supports Linux and
+macOS; other operating systems fail startup.
+
 ### Spoiler tags
 
 The default detector rules are in `config/spoiler_tags.json`:
@@ -254,7 +262,11 @@ row count, a simple tradeoff that may cost more on very large queues.
 
 `reader.author_dids` remains an independent optional ingestion filter. Omit it
 to ingest and classify posts from all authors in controlled mode. When set,
-the reader drops other authors before queueing and still advances the cursor.
+the reader drops other authors before queueing. It batches checkpoints for
+discarded events at roughly half-second intervals while events arrive, and
+flushes on clean shutdown or reconnect. An accepted post and its cursor are
+still committed together immediately. A crash can replay discarded events
+since the last checkpoint, and stream event totals can temporarily lag.
 This filter also applies to replay. Jetstream's legacy subscription does not
 provide the author filter required here, so the reader filters locally.
 
