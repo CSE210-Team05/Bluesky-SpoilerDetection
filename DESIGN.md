@@ -8,8 +8,9 @@ and limit their detection eligibility to a defined time window. Running workers
 must apply scheduled transitions automatically, and schedules must survive
 coordinator and worker restarts.
 
-This document records the goal and requirements for the feature. The scheduling
-feature is not yet implemented.
+This document records the goal and requirements for the feature. Scheduled
+classification is implemented; the broader controlled-time verification and
+final evidence remain for subsequent steps.
 
 ## Current Behavior
 
@@ -18,10 +19,11 @@ Workers load keyword rules from the file selected by `detectors.tag_config`
 case-insensitive whole-word matching. All configured unscheduled keywords remain
 active, and changing the loaded rules requires a coordinator restart. The shared
 configuration parser validates optional `scheduled_rules`, with parser and
-startup validation tests. Workers do not yet apply scheduled window eligibility;
-the handoff now forwards the post's stored `received_at` as classification
-evaluation time. Controlled scheduled classification and recovery tests remain
-for later steps.
+startup validation tests. The handoff forwards the post's stored `received_at`
+as classification evaluation time. Workers apply scheduled window eligibility
+for each item without reading the current clock or requiring a restart at a
+boundary. Focused boundary and transition tests exist; the broader backlog,
+replay, retry, and restart verification remains for later steps.
 
 ## Required Behavior
 

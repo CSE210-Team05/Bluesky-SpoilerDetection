@@ -18,9 +18,17 @@ against the post's record text. Whole-word matching requires that a tag is not
 immediately preceded or followed by a word character: a Unicode letter or
 number, or an underscore. Punctuation within a configured tag is literal.
 
-A match for any configured tag produces a positive decision and enters the
+A match for any eligible tag produces a positive decision and enters the
 durable label handoff described below. With no matching tag, the decision is
 negative: the source post job is acknowledged without creating a label job.
+
+Unscheduled tags are always eligible. A scheduled rule is eligible when its UTC
+start is at or before the post's stored intake timestamp and that timestamp is
+strictly before its end. Workers check this for every item using the rules
+loaded at startup, so newly received posts reflect transitions automatically.
+Queued and retried posts retain their original intake context. See
+[scheduled evaluation time](operations.md#scheduled-evaluation-time) for the
+configuration, replay policy, and restart procedure.
 
 Keyword matching is the MVP's classification rule. A positive decision records
 a keyword match; it does not establish whether the text reveals a story

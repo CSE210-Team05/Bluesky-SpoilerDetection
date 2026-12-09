@@ -199,8 +199,8 @@ queued.
 `spoiler_interface/rules.py` is the public configuration parser shared by the
 coordinator and detector workers. It returns immutable normalized tags and
 scheduled windows, validating the tag file before queues are prepared.
-Scheduled boundaries are integer UTC Unix seconds; window evaluation remains
-pending in the incremental implementation.
+Scheduled boundaries are integer UTC Unix seconds. The detector evaluates
+windows for each item using the post's original intake timestamp.
 
 `spoiler_interface/spoiler_interface.py` is the only public boundary for
 spoiler detection and its results. It is responsible for:
@@ -230,8 +230,12 @@ buffer applies backpressure instead of allowing unbounded memory or leases.
 
 `isSpoiler` delegates record-text classification to `KeywordSpoilerDetector.detect`.
 The detector performs literal, case-insensitive whole-word matching against
-configured tags. Matching any tag produces a positive decision; no match
-produces a negative decision. Classification remains pure, while the enclosing
+eligible tags. Unscheduled tags are always eligible. Scheduled tags require
+`starts_at <= evaluation_time < ends_at`; matches retain configuration order
+and remove exact duplicates. A detector with schedules requires a finite
+numeric evaluation time and never reads the current clock. Matching any eligible
+tag produces a positive decision; no match produces a negative decision.
+Classification remains pure, while the enclosing
 interface owns the durable handoff and source acknowledgement described above.
 
 The term *detector* is used here instead of *labeler* to distinguish content
