@@ -214,6 +214,11 @@ The interface is a library instantiated inside every detector worker, not a
 load balancer or separately deployed service. Each worker has an independent
 adapter and asynchronous result writer. SQLite arbitrates competing claims.
 
+The adapter exposes `SpoilerItem(id, text, evaluation_time)` and copies the
+evaluation time from the claimed post's stored `received_at`. `isSpoiler`
+forwards this timestamp to `KeywordSpoilerDetector.detect` without substituting
+processing time. Legacy unscheduled inputs may omit the optional timestamp.
+
 `spoiler_interface/spoiler_core/spoiler_detector.py` contains the detection
 logic as `isSpoiler(item, detector) -> (id, bool)`. It has no queue, transaction, retry,
 or label-database responsibilities. Multiple detector worker processes may

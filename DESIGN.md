@@ -19,7 +19,9 @@ case-insensitive whole-word matching. All configured unscheduled keywords remain
 active, and changing the loaded rules requires a coordinator restart. The shared
 configuration parser validates optional `scheduled_rules`, with parser and
 startup validation tests. Workers do not yet apply scheduled window eligibility;
-controlled classification and recovery tests remain for later steps.
+the handoff now forwards the post's stored `received_at` as classification
+evaluation time. Controlled scheduled classification and recovery tests remain
+for later steps.
 
 ## Required Behavior
 

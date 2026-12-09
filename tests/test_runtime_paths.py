@@ -900,7 +900,7 @@ def test_detector_config_processing_and_main(
 
 def test_detector_process_once_submits_classification_errors() -> None:
     identifier = PostIdentifier("job", "at://post", "cid")
-    item = SpoilerItem(identifier, "text")
+    item = SpoilerItem(identifier, "text", evaluation_time=100.0)
 
     class Interface:
         errors: list[tuple[PostIdentifier, BaseException]] = []
@@ -920,12 +920,14 @@ def test_detector_process_once_submits_classification_errors() -> None:
 
     class BrokenDetector:
         @staticmethod
-        def detect(_text: str):
+        def detect(_text: str, *, evaluation_time: float | None = None):
+            assert evaluation_time == 100.0
             raise RuntimeError("classification failed")
 
     result = spoiler_detector.process_once(Interface(), BrokenDetector(), batch_size=3)  # type: ignore[arg-type]
     assert result == {"claimed": 1, "positive": 0, "negative": 0, "failed": 1}
     assert Interface.errors[0][0] == identifier
+    assert str(Interface.errors[0][1]) == "classification failed"
 
 
 def test_snapshot_config_write_and_main(
