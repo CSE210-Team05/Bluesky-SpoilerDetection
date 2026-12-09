@@ -1,8 +1,9 @@
 # Bluesky Spoiler Detection
 
-This project consumes Bluesky post-create events, durably queues them, detects
-spoilers, and publishes CID-scoped labels. It is designed as a queue-based,
-multi-process pipeline whose capacity and health can be measured locally.
+This project consumes Bluesky post-create events, durably queues them, checks
+post text for configured spoiler keywords, and can publish CID-scoped labels.
+It is a queue-based, multi-process pipeline with a local dashboard. Publishing
+defaults to a dry run; real publication requires an explicit live mode.
 
 The documentation covers the supported operational path and the checks that
 protect it:
@@ -32,11 +33,36 @@ Bluesky Jetstream
                               local dashboard
 ```
 
-Every accepted event is checkpointed with its durable post insertion. Positive
-detections are acknowledged only after the deterministic label job is durable,
-and labels are acknowledged only after publication succeeds.
+The reader saves accepted posts and advances its cursor in one transaction.
+A positive post is acknowledged only after its deterministic label job is
+durable. In live mode a label job is acknowledged after publication succeeds;
+in dry-run mode an acknowledgement represents a simulation.
 
-## Team VM access
+## Ozone and the Azure demo
 
-See [Connect to the team Azure VM](azure-vm-access.md) for SSH access to the
-temporary demo and basic service checks.
+Start with the [system overview](ozone/ozone-system-overview.md) to understand
+how Jetstream, the Python pipeline, Ozone, and a subscribed client fit together.
+The VM and its labeler are temporary; dated observations do not guarantee
+current availability.
+
+For a quick architectural view, see [Ozone: TL;DR](ozone/ozone-tldr.md),
+[Azure VM: TL;DR](deployment/deployment-azure-vm-tldr.md), and
+[Python pipeline deployment: TL;DR](deployment/deployment-pipeline-tldr.md).
+
+Choose a guide for your task:
+
+- [Connect to the VM](deployment/deployment-vm-access.md): SSH, the dashboard
+  tunnel, and interpreting health signals.
+- [Deploy the pipeline](deployment/deployment-pipeline.md): releases,
+  configuration, persistent state, and rollback.
+- [Operate Ozone](ozone/ozone-operator-runbook.md): service access, controlled
+  publication, and correcting a label.
+- [Review the deployed live test](deployment/deployment-live-test.md): the test
+  procedure and the December 8, 2026 observations.
+- [Review Ozone publication evidence](ozone/ozone-publication-evidence.md):
+  controlled retry, restart, and correction experiments.
+- [Run the manual labeling test](deployment/deployment-automatic-labeling-verification.md):
+  a separate coordinator with matching and nonmatching posts from one author.
+
+The live tests create public posts and real labels. The public documentation
+site is separate from the loopback-only operational dashboard.

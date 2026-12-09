@@ -70,11 +70,57 @@ systemctl status spoiler-pipeline.service --no-pager
 
 `active` means systemd considers the pipeline service running; it does not by
 itself establish that the stream is current or that labels are being published.
-For the live dashboard and its SSH tunnel, see the
-[Azure pipeline runbook](azure-pipeline.md#switch-operate-and-roll-back).
+For the live dashboard and its SSH tunnel, see
+[Open the dashboard](#open-the-dashboard).
 Coordinate with the team before stopping, restarting, reconfiguring, or deploying
 the service. Keep its queues, manifests, lock files, and private credentials.
 To disconnect from the VM, type `exit`.
+
+## Open the dashboard
+
+The dashboard listens on the VM's loopback interface, so it is reachable from
+the VM itself but is not a public website. An SSH tunnel lets your browser
+reach that local service through your encrypted SSH connection.
+
+On **your computer**, open a second terminal and run:
+
+```shell
+ssh -i ~/Downloads/spoiler-ozone-key.pem -N \
+  -L 8765:127.0.0.1:8765 \
+  azureuser@team5-spoiler-ozone.westus2.cloudapp.azure.com
+```
+
+Use your actual key path and confirm the host with the VM owner. The `-L`
+option forwards your computer's port 8765 to port 8765 on the VM; `-N`
+keeps the tunnel open without starting a remote shell. Leave that terminal
+running and open <http://127.0.0.1:8765/> **on your computer**. Press
+`Ctrl-C` in the tunnel terminal when finished. If your local port is already
+in use, use `-L 8766:127.0.0.1:8765` and open port 8766 instead.
+
+The dashboard can show recent acknowledged post text. Keep the metrics service
+on loopback; do not expose it through Azure or a public reverse proxy.
+
+## Understand the health signals
+
+- **Service active:** systemd sees the coordinator process running. Check the
+  dashboard as well: an active service alone does not establish stream
+  freshness or successful publication.
+- **Source freshness:** lag is measured from Jetstream event timestamps. A
+  caught-up stream is evidence of recent source delivery, not evidence that
+  every downstream job completed.
+- **Queue depth and oldest age:** these show downstream backlog and how long
+  work has been waiting. Empty queues do not prove the reader is caught up.
+- **Detector throughput and positive-label rate:** throughput counts all
+  classifications; the positive rate counts matches. A low positive rate
+  alone does not mean the detector is slow.
+- **Publication:** check publisher health and acknowledgements. In dry-run
+  mode, an acknowledgement is a simulation, not a live label. A halted
+  publisher can leave the reader and detector running while label jobs build up.
+
+These signals are operational snapshots, not an accuracy test. For metric
+definitions and failure handling, see [pipeline operations](../operations.md).
+For the recorded controlled live test, see
+[Azure pipeline evidence](deployment-live-test.md#observed-automated-run-2026-12-08).
 
 ## Troubleshooting
 
@@ -93,4 +139,4 @@ To disconnect from the VM, type `exit`.
 
 The VM owner can consult Microsoft's [SSH troubleshooting guide](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/detailed-troubleshoot-ssh-connection)
 for Azure networking and VM-side checks. For the deployment, dashboard, and
-controlled live-test procedures, use the [Azure pipeline runbook](azure-pipeline.md).
+controlled live-test procedures, use the [live test guide](deployment-live-test.md).

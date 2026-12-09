@@ -1,5 +1,21 @@
 # Ozone publication evidence
 
+These observations were recorded against the temporary Ozone service on
+December 5, 2026. They explain what was observed in controlled tests; they do
+not establish the current service state.
+
+| Experiment | Observation | Boundary |
+| --- | --- | --- |
+| Controlled publication | A replayed post received a matching label and a subscriber saw a warning | The post came from a file, not live Jetstream |
+| Duplicate delivery | Repeating the same job left one matching public label | A direct repeat did not simulate a lost response or restart |
+| Lost response | After a simulated response loss, retry acknowledged one job and the public query showed one label | The retry was immediate; no worker restart was tested |
+| Publisher restart | After a test-induced termination, a replacement worker acknowledged the job and the public label remained unchanged | This was one injected failure, not every possible crash |
+| Correction | An operator removed a label and observed the warning disappear | This was a manual UI check |
+
+The details below preserve the original evidence. For the later live Jetstream
+test on the deployed pipeline, see
+[controlled live pipeline test](../deployment/deployment-live-test.md).
+
 ## Controlled publication on 2026-12-05
 
 A controlled JSON Lines replay exercised the integration branch at commit
@@ -81,6 +97,7 @@ exercise live Jetstream ingestion. Subscriber display and the correction's
 visible effect were confirmed by the operator; the public queries above verify
 the service label fields separately.
 
-Live Jetstream ingestion with a controlled negative control is the subject of
-the [automatic labeling verification](automatic-labeling-verification.md) for
-issue #19.
+The later [deployed live test](../deployment/deployment-live-test.md#observed-automated-run-2026-12-08)
+exercised live Jetstream with an unapproved-author negative control. The
+[manual automatic-labeling procedure](../deployment/deployment-automatic-labeling-verification.md)
+is a separate test using a same-author nonmatching negative control.
