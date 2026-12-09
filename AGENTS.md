@@ -290,3 +290,7 @@ both in the same pull request.
 The explicit `spoiler-live-test` command creates public posts from two team-controlled
 authors and records bounded evidence from the deployed controlled pipeline. It
 never runs as part of coordinator startup; see `documentation/azure-pipeline.md`.
+
+The temporary Azure VM uses a shared `azureuser` account and team SSH key;
+see `documentation/azure-vm-access.md` for teammate access, the temporary
+any-IP SSH rule, and its removal. Do not commit keys or service credentials.

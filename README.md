@@ -24,6 +24,11 @@ to approved author DIDs; explicit `unrestricted` mode allows all authors.
 See [Live label publishing](documentation/operations.md#live-label-publishing)
 for configuration and migration from older live settings.
 
+## Team VM access
+
+Teammates can follow the [Azure VM connection guide](documentation/azure-vm-access.md)
+to connect to the temporary demo and check its service.
+
 ## Try the pipeline locally
 
 Install the Python package and all development/test dependencies:

@@ -3,8 +3,9 @@
 This guide covers the team's temporary Azure Ozone service and a controlled
 publisher test. It was checked against the deployment on 2026-12-05; its
 address and availability can change. The service and publisher are separate:
-Ozone runs on Azure, while the Python pipeline runs wherever the operator starts
-it. See [operations](operations.md) for configuration and retry details and
+Ozone and the Python pipeline run as separate services on the temporary Azure
+VM in the documented demo; the pipeline can also be run elsewhere. See
+[operations](operations.md) for configuration and retry details and
 [publication evidence](ozone-publication-evidence.md) for the tests performed.
 For automatic labeling from live Jetstream with controlled positive and
 negative posts (issue #19), follow the
@@ -30,16 +31,18 @@ negative posts (issue #19), follow the
   account you control. No access to the Azure VM is needed for UI review or
   publishing.
 - To administer the VM, obtain access from its owner separately. The tested VM
-  has SSH restricted by source IP and uses SSH keys; an Ozone login alone does
-  not grant VM access. Do not share private SSH keys.
+  uses SSH keys; an Ozone login alone does not grant VM access. The temporary
+  shared-key arrangement and current network rule are described in the
+  [VM connection guide](azure-vm-access.md).
 
 ## Existing Azure deployment
 
 The demo uses an Ubuntu VM in Azure West US 2. Its public DNS name is
 `team5-spoiler-ozone.westus2.cloudapp.azure.com`, and the labeler identity
-advertises that HTTPS endpoint. Azure allows HTTP and HTTPS publicly; SSH is
-restricted to the operator's allowed IP address. The VM is a temporary demo
-service, so its owner must monitor the Azure subscription and credit expiry.
+advertises that HTTPS endpoint. Azure allows HTTP and HTTPS publicly. The team
+added a temporary any-IP SSH rule; see the [VM connection guide](azure-vm-access.md)
+for its scope and removal. The VM is a temporary demo service, so its owner must
+monitor the Azure subscription and credit expiry.
 
 On the VM, `~/ozone-spoiler-demo/compose.yaml` defines PostgreSQL
 (`postgres:14.11-bookworm`) and Ozone (`ghcr.io/bluesky-social/ozone:0.1`).
@@ -54,7 +57,7 @@ The VM's `ozone.env` and `postgres.env` contain service credentials and must
 remain private and outside Git. The Ozone signing key and existing database
 are part of the service's identity and history: preserve them securely; do not
 replace them with newly generated values when recovering this service. The
-Python pipeline and its SQLite queues run separately from this Ozone VM.
+Python pipeline and its SQLite queues run as a separate service from Ozone.
 
 An operator with authorized SSH access can inspect the existing deployment:
 

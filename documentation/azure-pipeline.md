@@ -4,7 +4,9 @@ This runbook runs the pipeline separately from the existing Ozone and PostgreSQL
 containers. It is a temporary demo on the team's Ubuntu VM, not a backup or a
 production deployment. The VM owner must monitor credits, disk space, and access.
 Only deploy commits the team has selected. The examples use a Linux operator
-with approved SSH and sudo access; never share private keys or credentials.
+with approved SSH and sudo access. Teammates can follow the
+[VM connection guide](azure-vm-access.md) for the temporary shared-account
+arrangement; keep the shared SSH key private and never disclose service credentials.
 
 ## Inspect before installing
 
