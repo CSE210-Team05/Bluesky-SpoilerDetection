@@ -144,6 +144,15 @@ whole-second RFC 3339 times that normalize within UTC years 0001–9999.
 The current detector does not yet validate or evaluate schedules. Keep the
 default tag file unchanged while implementing this plan.
 
+The planned evaluation-time policy uses the first stored `PostJob.received_at`
+for live and replayed posts. Fresh replay jobs use replay intake time; events
+at or below the saved stream cursor create no new work. Queue residence,
+duplicate insertion, retries, expired leases, restarts, and shard rectification
+must preserve that timestamp. Workers will load saved rules once and evaluate
+windows per item. Keep rules unchanged while draining reproducible work; file
+edits still require a restart. Reuse the existing post timestamp persistence
+without a database migration.
+
 Keep these metrics distinct:
 
 - **Ingestion rate**: posts accepted from Jetstream per second.

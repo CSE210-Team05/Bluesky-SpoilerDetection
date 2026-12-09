@@ -125,6 +125,49 @@ shown above.
 }
 ```
 
+### Scheduled evaluation time (planned)
+
+Scheduled classification will use `PostJob.received_at` as `evaluation_time`.
+This is the Unix timestamp captured at first intake and stored with the post
+job. The policy applies to both live Jetstream and JSON Lines replay. A newly
+accepted replay job uses its replay intake time, regardless of the post's
+`createdAt` or Jetstream `time_us`. The post's `createdAt` remains metadata;
+Jetstream `time_us` retains its cursor and source-lag purposes.
+
+A rule will be eligible when `starts_at <= evaluation_time < ends_at`, after
+UTC normalization: the start is inclusive and the end is exclusive. Eligibility
+allows ordinary keyword matching; a post still needs a matching keyword to
+produce a positive result. Existing unscheduled tags stay active.
+
+Queue residence, retries, and expired-lease redelivery retain the first stored
+`received_at`. Processing time must not replace it. Duplicate insertion of the
+same job keeps its first stored timestamp. Events at or below the stored stream
+cursor are skipped and create no new work, while already queued jobs keep their
+original intake context.
+
+For the example window above, the UTC start is `2026-12-11T02:00:00Z` and the
+UTC end is `2026-12-25T02:00:00Z`:
+
+| Scenario | Scheduled-rule eligibility |
+| --- | --- |
+| Received at `2026-12-11T01:59:59Z`, processed after the start | Ineligible: intake was before the window. |
+| Received at `2026-12-11T02:00:00Z`, processed or retried after the end | Eligible: intake was inside the window, including its start. |
+| Received at `2026-12-25T02:00:00Z` | Ineligible: intake was at the exclusive end. |
+| A previously unseen event with old `createdAt` and `time_us` values is accepted by replay inside the window | Eligible: fresh replay intake determines eligibility. |
+| The same replay event arrives again at or below the saved cursor | Skipped: no new job or replacement intake timestamp. |
+
+Retain the saved tag file across coordinator and worker restarts. Workers will
+load it once at startup and evaluate its windows for each item, so newly
+received posts reflect window transitions automatically. File edits still use
+the stop, edit, restart procedure below. Keep the file unchanged while draining
+work whose results must remain reproducible; timestamp preservation alone does
+not preserve decisions if the rules change.
+
+The existing timestamp persistence and shard-rectification paths in
+`Bluesky_interface/post_fetcher_interface.py` already preserve `received_at`.
+This plan needs no database migration. Scheduled classification itself remains
+pending in the later implementation steps.
+
 ### Applying rule changes and recording configuration
 
 Workers load rules at startup. Apply rule changes with a coordinator restart:
