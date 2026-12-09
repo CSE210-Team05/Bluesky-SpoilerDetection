@@ -13,7 +13,10 @@ nav:
   - Home: index.md
   - Pipeline: pipeline.md
   - MVP spoiler label: spoiler-label.md
+  - Subscribe to spoiler protection: subscription.md
   - Operations: operations.md
+  - Azure VM access: azure-vm-access.md
+  - Azure pipeline service: azure-pipeline.md
   - Ozone operator runbook: ozone-operator-runbook.md
   - Quality gates: quality-gates.md
   - Scheduled rule evidence: scheduled-rules-evidence.md

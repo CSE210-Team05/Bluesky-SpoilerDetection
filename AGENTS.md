@@ -32,6 +32,10 @@ Jetstream reader
   -> publisher workers
 ```
 
+The Azure pipeline service and release workflow are documented in
+`documentation/azure-pipeline.md`; its systemd unit is in `deploy/`. The
+service runs independently of Ozone, with runtime state outside releases.
+
 `coordinator.py` is the operational entry point. It validates configuration,
 rectifies shard layouts, starts child processes, supervises restarts, serves the
 local dashboard, and coordinates shutdown.
@@ -64,8 +68,9 @@ behavior to the owning interface and exercise it through that public API.
 - Post and label job IDs are deterministic. Preserve their identity inputs.
 - A positive detection must be inserted durably into the label queue before its
   source post is acknowledged. Reversing that order can lose labels.
-- Publisher dry run is the default when `publishers.dry_run` is omitted; only
-  an explicit boolean `false` enables live publication.
+- Publisher mode defaults to `dry-run`; `controlled` requires an approved
+  author DID list and `unrestricted` deliberately enables live publication.
+  Reject legacy live settings and conflicting mode/allowlist settings.
 - A publication is acknowledged only after the publishing client succeeds.
   Ozone's `DuplicateExternalId` counts as success because the label job ID is
   sent as `externalId`.
@@ -91,17 +96,25 @@ behavior to the owning interface and exercise it through that public API.
   reclaim under the same worker ID. The handoff adapter forwards that captured
   count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
-- `reader.author_dids`, when set, restricts accepted post creates to those
-  DIDs; dropped events still advance the cursor. The coordinator refuses live
-  publishing from live Jetstream unless `reader.author_dids` is non-empty or
-  `publishers.allow_public_labeling` is `true`. Keep `config/pipeline.json`
-  dry-run with neither value; live settings belong in a temporary config.
+  With an author filter, discarded-event checkpoints may be batched; a crash
+  can replay discarded events since the last checkpoint. Preserve received
+  event counts when flushing a batch and never defer accepted post inserts.
+- `reader.author_dids` independently filters ingestion. Controlled publishing
+  checks the author in the post AT URI at the publisher, including queued and
+  replayed jobs. Skip unapproved or malformed identities with a valid claim;
+  do not count skips as publications or retain published idempotency records.
+  Skipped counts are logged per batch, and replay can enqueue them again.
 - The post URI, CID, and label value form the label publication identity.
 - Original post text follows positive detections into the label queue.
   Recent spoiler history includes only acknowledged publications and retains
   the latest 50 messages per shard. History retention must not remove
   published-label idempotency records.
 - SQLite databases must be on local disk, not a network filesystem.
+- The coordinator takes a persistent advisory lock beside each configured queue
+  base path before rectification and holds it through shutdown. Do not remove
+  lock files while any coordinator may be running; old versions and direct
+  worker invocations do not honor these locks. Linux and macOS are supported;
+  unsupported systems fail startup rather than run without the protection.
 - Queue instances are process-local and retain idle WAL anchors to avoid
   checkpointing on every operation. Operation connections use `FULL`
   synchronization. Close queues and sharded facades before rectifying their
@@ -245,7 +258,7 @@ python -m pip install -r requirements.txt
 Run the complete local gate before opening or updating a pull request:
 
 ```shell
-python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
+python -m pylint coordinator.py live_verification.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
 python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
 python -m pytest tests/performance -m performance -rA
 python -m mkdocs build --strict
@@ -291,7 +304,7 @@ python coordinator.py --input event.jsonl
 python coordinator.py --max-events 100
 ```
 
-Live publishing (`publishers.dry_run: false`) additionally requires a
+Live publishing (`publishers.mode: controlled` or `unrestricted`) requires a
 `publishers.live` block and the two credential environment variables; see
 `documentation/operations.md`. Tests must use an injected transport and
 never contact a real labeler.
@@ -334,3 +347,11 @@ Update `AGENTS.md` whenever a change affects any of the following:
 
 If code and this guide disagree, treat that as a documentation defect and fix
 both in the same pull request.
+
+The explicit `spoiler-live-test` command creates public posts from two team-controlled
+authors and records bounded evidence from the deployed controlled pipeline. It
+never runs as part of coordinator startup; see `documentation/azure-pipeline.md`.
+
+The temporary Azure VM uses a shared `azureuser` account and team SSH key;
+see `documentation/azure-vm-access.md` for teammate access, the temporary
+any-IP SSH rule, and its removal. Do not commit keys or service credentials.

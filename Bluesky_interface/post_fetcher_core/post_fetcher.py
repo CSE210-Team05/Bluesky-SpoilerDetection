@@ -7,6 +7,7 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+import time
 from typing import Any, Iterable, Sequence
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -60,12 +61,7 @@ def parse_jetstream_event(event: dict[str, Any], stream_id: str) -> tuple[int, l
 
 
 class PostReader:
-    """Enqueue accepted post creates and checkpoint every event.
-
-    ``author_dids`` optionally restricts accepted posts to those authors. Other
-    posts are dropped locally, but their cursor still advances in the same
-    transaction so a reconnect does not replay them.
-    """
+    """Durably enqueue accepted posts and batch checkpoints for filtered events."""
 
     def __init__(
         self,
@@ -76,6 +72,9 @@ class PostReader:
     ):
         self.queue = queue
         self.stream_id = stream_id
+        self._pending_checkpoint: tuple[int, float | None] | None = None
+        self._pending_count = 0
+        self._last_checkpoint_at = time.monotonic()
         self.author_dids = normalize_author_dids(
             None if author_dids is None else list(author_dids)
         )
@@ -86,18 +85,42 @@ class PostReader:
             jobs = [job for job in jobs if job.author_did in self.author_dids]
         raw_time_us = event.get("time_us")
         source_event_at = None if raw_time_us is None else int(raw_time_us) / 1_000_000
-        return self.queue.enqueue_and_checkpoint(
-            jobs,
-            stream_id=self.stream_id,
-            sequence=sequence,
-            source_event_at=source_event_at,
+        if self.author_dids is not None and not jobs:
+            self._pending_checkpoint = (sequence, source_event_at)
+            self._pending_count += 1
+            if time.monotonic() - self._last_checkpoint_at >= 0.5:
+                self.flush_checkpoint()
+            return 0
+        result = self.queue.enqueue_and_checkpoint(
+            jobs, stream_id=self.stream_id, sequence=sequence,
+            source_event_at=source_event_at, received_count=self._pending_count + 1,
         )
+        self._pending_checkpoint = None
+        self._pending_count = 0
+        self._last_checkpoint_at = time.monotonic()
+        return result
+
+    def flush_checkpoint(self) -> None:
+        """Persist filtered progress without introducing accepted jobs."""
+        if self._pending_checkpoint is None:
+            return
+        sequence, source_event_at = self._pending_checkpoint
+        self.queue.enqueue_and_checkpoint(
+            [], stream_id=self.stream_id, sequence=sequence,
+            source_event_at=source_event_at, received_count=self._pending_count,
+        )
+        self._pending_checkpoint = None
+        self._pending_count = 0
+        self._last_checkpoint_at = time.monotonic()
 
     def run(self, events: Iterable[dict[str, Any]]) -> int:
         accepted = 0
-        for event in events:
-            accepted += self.process_event(event)
-        return accepted
+        try:
+            for event in events:
+                accepted += self.process_event(event)
+            return accepted
+        finally:
+            self.flush_checkpoint()
 
 
 def build_jetstream_url(
@@ -240,6 +263,7 @@ async def run_live_reader(
                 flush=True,
             )
         finally:
+            reader.flush_checkpoint()
             reader.queue.set_stream_connected(reader.stream_id, False)
 
         endpoint_index = (endpoint_index + 1) % len(endpoints)

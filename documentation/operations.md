@@ -32,6 +32,14 @@ Changing a shard count triggers startup rectification. Stop all processes and
 allow the coordinator to complete this operation; do not edit shard manifests
 or move individual SQLite files manually.
 
+The coordinator locks each configured queue base path before rectification and
+holds those advisory locks until shutdown. A second coordinator sharing either
+queue fails startup. Lock files are persistent: do not delete them while any
+coordinator could be running, even if they appear empty. Older pipeline
+versions and workers started directly do not participate in this protection;
+stop them before starting a coordinator. Locking currently supports Linux and
+macOS; other operating systems fail startup.
+
 ### Spoiler tags
 
 The default detector rules are in `config/spoiler_tags.json`:
@@ -281,12 +289,10 @@ the [automatic labeling verification](automatic-labeling-verification.md)
 procedure and record results in the
 [evidence template](automatic-labeling-evidence.md).
 
-Publishers run in dry-run mode by default (`publishers.dry_run: true` or
-omitted): they print each label and acknowledge it without contacting Bluesky.
-The setting must be a boolean. Setting
-`dry_run` to `false` publishes through an [Ozone](https://atproto.com/guides/using-ozone)
-labeler. The hosted labeler itself (account, service DID, signing key,
-`spoiler` definition) is described in [MVP spoiler label](spoiler-label.md).
+Publishers default to `publishers.mode: "dry-run"`: they print and acknowledge
+simulated labels without contacting Bluesky. `"controlled"` publishes only for
+approved authors; `"unrestricted"` deliberately permits live publication for
+any author. The hosted labeler is described in [MVP spoiler label](spoiler-label.md).
 
 ### How a label is published
 
@@ -303,13 +309,14 @@ is the deterministic label job ID.
 
 ### Configuration
 
-Add a `live` block under `publishers` and set `dry_run` to `false`. Only
+Add a `live` block and select `"controlled"` or `"unrestricted"`. Only
 non-secret values belong in this file:
 
 ```json
 "publishers": {
   "workers": 1,
-  "dry_run": false,
+  "mode": "controlled",
+  "author_dids": ["did:plc:<approved-test-account>"],
   "lease_seconds": 60,
   "max_attempts": 8,
   "retry_base_seconds": 5,
@@ -356,31 +363,33 @@ Before starting any process, the coordinator rejects:
 
 ### Labeling scope
 
-With live publishing and live Jetstream ingestion, every matching post from
-any author would receive a real label. The coordinator therefore refuses to
-start that combination unless one of these is set:
+`publishers.mode` is `dry-run` by default. Select `controlled` with a
+non-empty `publishers.author_dids` array of approved `did:plc` or `did:web`
+authors, or select `unrestricted` explicitly to label matching posts from any
+author. Controlled mode validates the post AT URI and CID shape and checks its author at the
+publisher, including for jobs already queued or created by replay. Missing or
+malformed identities are skipped. Invalid, empty, missing, or conflicting
+settings fail startup; old `dry_run: false` and `allow_public_labeling` settings
+must be replaced with an explicit mode. Existing `dry_run: true` remains safe
+when no mode is specified. Do not combine the old and new settings.
 
-| Setting | Effect |
-| --- | --- |
-| `reader.author_dids` | Non-empty array of `did:plc` or `did:web` authors. The reader enqueues post creates only from these DIDs; other events are dropped before the post queue, and the stream cursor still advances past them. Use it for controlled verification. |
-| `publishers.allow_public_labeling` | Boolean, default `false`. `true` deliberately labels matching public posts from any author. |
+A skip removes the claimed job without a publication acknowledgement, a
+published-label record, recent spoiler history, or publish/traversal metrics.
+The worker logs aggregate `controlled_skipped` counts per batch; these counts
+are not persisted. A later replay may enqueue the same job again, and can
+publish it if the author is then approved. Queue depth counts active jobs;
+therefore skipped jobs do not leave a phantom backlog. This read performs a
+row count, a simple tradeoff that may cost more on very large queues.
 
-The check is skipped for dry-run publishers, an idle publisher pool, a disabled
-reader, or a reader using `--input` or `reader.input` replay. An empty
-`author_dids` array, a value that is not a `did:plc` or `did:web`, or a
-non-boolean `allow_public_labeling` is a configuration error. Omit
-`author_dids` to accept every author. `config/pipeline.json` keeps dry-run
-publishing and sets neither value.
-
-The allowlist is applied locally by the reader, and it also applies to replay
-input when configured. Jetstream's legacy `/subscribe` endpoint, which the
-reader uses, is not documented to filter commit events by author: its
-documentation describes `wantedDids` gating only `#account` and `#identity`
-events, and the author filter `dids` belongs to the newer `subscribeEvents`
-endpoint
-([Jetstream design notes](https://github.com/bluesky-social/jetstream/blob/main/docs/README.md),
-[Jetstream documentation](https://bsky.network/docs/jetstream/)). The reader
-therefore receives the full post stream and filters it itself.
+`reader.author_dids` remains an independent optional ingestion filter. Omit it
+to ingest and classify posts from all authors in controlled mode. When set,
+the reader drops other authors before queueing. It batches checkpoints for
+discarded events at roughly half-second intervals while events arrive, and
+flushes on clean shutdown or reconnect. An accepted post and its cursor are
+still committed together immediately. A crash can replay discarded events
+since the last checkpoint, and stream event totals can temporarily lag.
+This filter also applies to replay. Jetstream's legacy subscription does not
+provide the author filter required here, so the reader filters locally.
 
 ### Failure handling
 

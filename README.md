@@ -19,13 +19,15 @@ reader -> SQLite post queue -> detector workers -> SQLite label queue -> publish
 
 The live reader rotates across Bluesky's public Jetstream JSON WebSockets and
 asks each server for `app.bsky.feed.post` events only. JSON Lines replay remains
-available for development. Publishers run in dry-run mode by default; setting
-`publishers.dry_run` to `false` publishes through an Ozone labeler using
-credentials from the environment (see
-[Live label publishing](documentation/operations.md#live-label-publishing)).
-Live publishing from live Jetstream requires either a `reader.author_dids`
-allowlist or an explicit `publishers.allow_public_labeling: true`; see
-[Labeling scope](documentation/operations.md#labeling-scope).
+available for development. Publishers default to dry-run. Explicit `controlled` mode limits live labels
+to approved author DIDs; explicit `unrestricted` mode allows all authors.
+See [Live label publishing](documentation/operations.md#live-label-publishing)
+for configuration and migration from older live settings.
+
+## Team VM access
+
+Teammates can follow the [Azure VM connection guide](documentation/azure-vm-access.md)
+to connect to the temporary demo and check its service.
 
 ## Try the pipeline locally
 
@@ -169,7 +171,7 @@ Install the development dependencies, then run the same checks used by GitHub
 Actions:
 
 ```shell
-python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
+python -m pylint coordinator.py live_verification.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
 python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
 python -m pytest tests/performance -m performance -rA
 python -m mkdocs build --strict

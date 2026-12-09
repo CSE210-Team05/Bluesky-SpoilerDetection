@@ -96,8 +96,8 @@ config['databases'].update(
     post_shards=1, label_shards=1,
 )
 config['detectors'].update(workers=1, tag_config='config/spoiler_tags.json')
-config['publishers'].update(workers=1, dry_run=False)
-config['publishers'].pop('allow_public_labeling', None)
+config['publishers'].pop('dry_run', None)
+config['publishers'].update(workers=1, mode='controlled', author_dids=author_dids)
 config['publishers']['live'] = {'pds_url': pds, 'labeler_did': labeler_did}
 config['reader'].update(enabled=True, input=None, max_events=None,
                         stream_id=stream_id, author_dids=author_dids)

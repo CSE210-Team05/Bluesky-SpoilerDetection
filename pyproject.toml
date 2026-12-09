@@ -13,9 +13,10 @@ dependencies = [
 
 [project.scripts]
 spoiler-pipeline = "coordinator:main"
+spoiler-live-test = "live_verification:main"
 
 [tool.setuptools]
-py-modules = ["coordinator"]
+py-modules = ["coordinator", "live_verification"]
 
 [tool.setuptools.packages.find]
 include = [
@@ -38,6 +39,7 @@ branch = true
 source = [
     "Bluesky_interface",
     "coordinator",
+    "live_verification",
     "label_publisher",
     "metrics",
     "spoiler_interface",

@@ -19,6 +19,12 @@ import weakref
 from Bluesky_interface.post_fetcher_interface import ClaimedPost, PostQueue
 
 
+def load_keyword_detector(path: str | Path):
+    """Load the detector rules for a controlled verification command."""
+    from spoiler_interface.spoiler_core.spoiler_detector import load_detector
+    return load_detector(path)
+
+
 @dataclass(frozen=True, slots=True)
 class LabelJob:
     job_id: str
@@ -452,6 +458,19 @@ class LabelQueue:
                 raise
         return acknowledged
 
+    def skip(
+        self, job_id: str, worker_id: str, *, claim_token: str, now: float | None = None
+    ) -> bool:
+        """Remove an out-of-scope job without recording a publication."""
+        timestamp = time.time() if now is None else now
+        with self._connect() as connection:
+            result = connection.execute(
+                "DELETE FROM label_jobs WHERE job_id = ? AND status = 'leased' "
+                "AND leased_by = ? AND claim_token = ? AND lease_until > ?",
+                (job_id, worker_id, claim_token, timestamp),
+            )
+            return result.rowcount == 1
+
     def retry(
         self,
         job_id: str,
@@ -584,7 +603,7 @@ class LabelQueue:
             ).fetchone()
             oldest_row = connection.execute(
                 """
-                SELECT MIN(enqueued_at) AS oldest
+                SELECT MIN(enqueued_at) AS oldest, COUNT(*) AS depth
                 FROM label_jobs WHERE status != 'dead'
                 """
             ).fetchone()
@@ -606,7 +625,7 @@ class LabelQueue:
             connection.commit()
 
         dead = int(totals["dead_lettered"])
-        depth = max(0, int(totals["enqueued"]) - int(totals["published"]) - dead)
+        depth = int(oldest_row["depth"])
         leased = min(depth, int(leased_row["leased"] or 0))
         claimed = int(rates["claimed"] or 0)
         claim_transactions = int(rates["claim_transactions"] or 0)
@@ -1023,6 +1042,13 @@ class ShardedLabelQueue:
         now: float | None = None,
     ) -> bool:
         return self._shard_for_job_id(job_id).acknowledge(
+            job_id, worker_id, claim_token=claim_token, now=now
+        )
+
+    def skip(
+        self, job_id: str, worker_id: str, *, claim_token: str, now: float | None = None
+    ) -> bool:
+        return self._shard_for_job_id(job_id).skip(
             job_id, worker_id, claim_token=claim_token, now=now
         )
 

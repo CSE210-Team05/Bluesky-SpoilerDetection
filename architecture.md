@@ -151,10 +151,10 @@ The reader must remain lightweight: read, filter, extract the post and its
 identifiers, enqueue it, and continue. Detection never runs in the reader.
 
 An optional author allowlist (`reader.author_dids`) restricts accepted posts to
-listed DIDs; other events advance the cursor without being enqueued. Because
-live publishing from public Jetstream would label any matching author's post,
-the coordinator requires either that allowlist or an explicit
-`publishers.allow_public_labeling: true` before starting that combination.
+listed DIDs; other events advance the cursor without being enqueued. Publisher
+controlled mode independently restricts live labeling to approved DIDs, so it
+also protects queued and replayed jobs. The default is dry-run; unrestricted
+live publication requires an explicit mode selection.
 
 ### Post Queue
 
