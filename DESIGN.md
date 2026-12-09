@@ -141,7 +141,7 @@ compatible.
    this public parser before queue rectification or child startup, including
    dry-run mode. Resolve its path through `_path_argument()`.
 
-### 4. Pass the Stored Timestamp to Classification
+### 4. Pass the Stored Timestamp to Classification — DONE
 
 1. Add `evaluation_time: float | None = None` to `SpoilerItem` in
    `spoiler_interface/spoiler_interface.py`. Preserve two-argument construction
