@@ -61,8 +61,6 @@ Choose a guide for your task:
   procedure and the December 8, 2026 observations.
 - [Review Ozone publication evidence](ozone/ozone-publication-evidence.md):
   controlled retry, restart, and correction experiments.
-- [Run the manual labeling test](deployment/deployment-automatic-labeling-verification.md):
-  a separate coordinator with matching and nonmatching posts from one author.
 
 The live tests create public posts and real labels. The public documentation
 site is separate from the loopback-only operational dashboard.

@@ -24,11 +24,15 @@ does not guarantee that a label can never appear later. A failed lookup,
 unhealthy telemetry, missing event, or timeout is inconclusive, not a successful
 negative.
 
-The automated test below differs from the
-[manual automatic-labeling procedure](deployment-automatic-labeling-verification.md),
-which runs a separate temporary coordinator and uses a same-author nonmatching
-post as its negative control. The deployed-pipeline result below records
-a separate run.
+Both test posts contain a configured tag, so the automated run never sends
+the detector a nonmatching post. Offline tests in
+`tests/test_automatic_labeling.py` cover that case with a simulated Ozone
+service. To check it against the running deployment, use the
+[optional live detector negative](#optional-live-detector-negative) below.
+
+The automated test checks only the deployed service. It cannot check a commit
+before it is deployed, because it reads the systemd service's process and
+configuration.
 
 ## Automated controlled live test
 
@@ -38,8 +42,9 @@ It prompts for each test author's app password without echoing it. Never use the
 pipeline service's labeler credentials as author credentials. Run the command
 only when the team has agreed to create the posts and observe the running VM.
 
-Use a checkout of the test branch on the VM with the package installed in a
-Python 3.11+ environment. The operator needs read access to the deployed config,
+Use a checkout of this repository on the VM with the package installed in a
+Python 3.11+ environment; `pyproject.toml` installs `live_verification.py` as
+the `spoiler-live-test` command. The operator needs read access to the deployed config,
 service process metadata, and loopback metrics. The running deployment must
 use the configured systemd service and an unchanged, root-owned release. Confirm
 the deployed release and both allowlists before the run. Do not put app
@@ -81,6 +86,83 @@ retract a test label if needed. A request can time out after a server accepted
 it: if creation fails or the report is incomplete, inspect both author profiles
 before retrying so that an unrecorded public post is not overlooked. Do not
 remove or rewrite the pipeline's queues, manifests, or lock files.
+
+## Check the subscriber view
+
+A label returned by `queryLabels` shows that Ozone issued it. Whether a person
+sees a warning also depends on their subscription, their label preference, and
+the Bluesky client, so the command cannot confirm it. Check it by hand after a
+`verified` result:
+
+1. Sign in to Bluesky with a **subscriber account** that is neither test
+   author. Confirm it subscribes to the labeler and that **Spoiler** is set to
+   **Warn** (see [Subscribe to spoiler protection](../subscription.md)).
+2. Open the approved author's profile feed, then the positive post. Expect a
+   **Spoiler** warning. Earlier observations found that a direct post view can
+   show a badge with the text still visible, so check the feed and the post
+   view separately.
+3. Open the unapproved author's post. Expect no warning.
+4. If nothing appears, refresh and allow a few minutes: Ozone, the Bluesky app
+   view, and the client each add delay.
+5. Record the UTC time, the client (web, iOS, or Android) and its version, and
+   the outcome for each post. Take screenshots that show the post and the
+   warning, cropped to exclude unrelated accounts.
+
+A non-subscriber is not expected to see a warning.
+
+## Optional: live detector negative
+
+The automated negative uses an author the reader rejects, so the detector
+never classifies it. This optional step checks the other half of the decision
+on the running deployment: a post from the **approved** author that contains
+no configured tag is classified and does not receive a label. Run it only when
+the team agrees to create one more public post.
+
+1. Choose the post text and confirm that the deployed rules do not match it.
+   On the VM, find the deployed tag file in `detectors.tag_config` of
+   `/etc/spoiler-pipeline/pipeline.json` (a relative path resolves within the
+   release; reading the file needs `sudo`). Then run the check with the
+   release's own Python:
+
+   ```shell
+   cd /opt/spoiler-pipeline/current
+   .venv/bin/python -c 'import sys; from spoiler_interface.spoiler_core.spoiler_detector import load_detector; print(load_detector(sys.argv[1]).detect(sys.argv[2]).is_spoiler)' \
+     config/spoiler_tags.json "Control post: a quiet walk by the harbour."
+   ```
+
+   Replace `config/spoiler_tags.json` if the deployed configuration names a
+   different file. Continue only if it prints `False`. The default rules
+   include common words such as `dies` and `killed`, so check every candidate
+   text.
+2. Open the dashboard through the [SSH tunnel](deployment-vm-access.md#open-the-dashboard)
+   and confirm the stream shows **Up to date**. Note the **Ingested**,
+   **Detected**, and **Labels queued** values under **Lifetime activity**.
+3. From the approved author's account, publish the text. Do not edit the post:
+   an edit creates a new CID that the reader does not process. Record the UTC
+   time and the `https://bsky.app/profile/.../post/...` link.
+4. Watch the dashboard. **Ingested** and **Detected** should each rise by one
+   while **Labels queued** stays the same, and the post should not appear in
+   **Stats for Nerds**. The counters are totals for every accepted author, so
+   another post from an approved author in the same interval makes this
+   comparison inconclusive. The counters matter because a missing label alone
+   cannot distinguish "classified as negative" from "never received".
+5. Wait at least two minutes (the automated test's default negative window),
+   then query the labeler from any machine with a checkout of this repository.
+   The helper sends unauthenticated GET requests only and prints dated JSON:
+
+   ```shell
+   python tests/label_query.py \
+     --service-url https://YOUR_OZONE_ORIGIN \
+     --labeler-did did:plc:4yghks6ix2pdfkxwir4xl6ol \
+     --negative "https://bsky.app/profile/YOUR_APPROVED_HANDLE/post/RKEY"
+   ```
+
+   Expect `"status": "verified"` and `"result": "pass"` for the post. A
+   `"result": "error"` means a lookup failed or the post is gone; that is
+   inconclusive, not a negative.
+
+Like the automated negative, this is a bounded observation: it does not prove
+that a label can never appear later. Delete the post afterwards if desired.
 
 ## Observed automated run (2026-12-08)
 

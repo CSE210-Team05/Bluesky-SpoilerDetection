@@ -23,7 +23,6 @@ nav:
       - VM access: deployment/deployment-vm-access.md
       - Pipeline deployment: deployment/deployment-pipeline.md
       - Controlled live test: deployment/deployment-live-test.md
-      - Manual labeling test: deployment/deployment-automatic-labeling-verification.md
       - Ozone operator runbook: ozone/ozone-operator-runbook.md
       - Ozone publication evidence: ozone/ozone-publication-evidence.md
   - Quality gates: quality-gates.md

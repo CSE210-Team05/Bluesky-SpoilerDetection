@@ -8,8 +8,8 @@ VM in the documented demo; the pipeline can also be run elsewhere. See
 [operations](../operations.md) for configuration and retry details and
 [publication evidence](ozone-publication-evidence.md) for the tests performed.
 For automatic labeling from live Jetstream with controlled positive and
-negative posts (issue #19), follow the
-[automatic labeling verification](../deployment/deployment-automatic-labeling-verification.md).
+negative posts (issue #19), use the
+[controlled live pipeline test](../deployment/deployment-live-test.md).
 
 ## Understand the roles and this test
 

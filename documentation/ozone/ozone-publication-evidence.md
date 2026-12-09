@@ -99,5 +99,5 @@ the service label fields separately.
 
 The later [deployed live test](../deployment/deployment-live-test.md#observed-automated-run-2026-12-08)
 exercised live Jetstream with an unapproved-author negative control. The
-[manual automatic-labeling procedure](../deployment/deployment-automatic-labeling-verification.md)
-is a separate test using a same-author nonmatching negative control.
+[optional live detector-negative step](../deployment/deployment-live-test.md#optional-live-detector-negative)
+uses a same-author nonmatching negative control.

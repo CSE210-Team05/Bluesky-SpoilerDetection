@@ -170,7 +170,7 @@ and provide the `publishers.live` block and credentials described in
 [Operations](../operations.md#live-label-publishing). Verify both allowlists and
 the labeler destination before starting. Never choose unrestricted mode.
 Use fresh test posts, verify the real label and subscriber behavior using the
-[automatic-labeling procedure](deployment-automatic-labeling-verification.md), and record
+[controlled live pipeline test](deployment-live-test.md), and record
 observed evidence. A simulated acknowledgement is not a live label.
 
 After a planned VM reboot, verify both containers, Caddy, and this service are
