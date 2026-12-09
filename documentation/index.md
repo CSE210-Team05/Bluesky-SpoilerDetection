@@ -48,9 +48,8 @@ how Jetstream, the Python pipeline, Ozone, and a subscribed client fit together.
 The VM and its labeler are temporary; dated observations do not guarantee
 current availability.
 
-For a quick architectural view, see [Ozone: TL;DR](ozone/ozone-tldr.md),
-[Azure VM: TL;DR](deployment/deployment-azure-vm-tldr.md), and
-[Python pipeline deployment: TL;DR](deployment/deployment-pipeline-tldr.md).
+For a quick architectural view, see [Ozone: TL;DR](ozone/ozone-tldr.md) and
+[Azure deployment](deployment/index.md).
 
 Choose a guide for your task:
 

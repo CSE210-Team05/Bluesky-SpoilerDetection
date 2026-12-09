@@ -205,7 +205,7 @@ which are the authority when they differ from a short definition here.
 
 **Azure VM**
 :   The temporary Ubuntu virtual machine in Microsoft Azure that hosted Ozone
-    and the pipeline for the demo.
+    and the pipeline for the demo. See [Azure deployment](deployment/index.md).
 
 **systemd**
 :   The Linux service manager. It runs the pipeline as

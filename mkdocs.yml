@@ -16,10 +16,10 @@ nav:
   - Architecture:
       - Pipeline: pipeline.md
   - Deployment (Azure):
-      - Azure VM TL;DR: deployment/deployment-azure-vm-tldr.md
-      - Pipeline deployment TL;DR: deployment/deployment-pipeline-tldr.md
+      - Azure deployment: deployment/index.md
       - VM access: deployment/deployment-vm-access.md
       - Releases and rollback: deployment/deployment-pipeline.md
+      - Secrets handling: deployment/secrets.md
   - Ozone and labeling:
       - How labeling works: ozone/ozone-system-overview.md
       - Ozone TL;DR: ozone/ozone-tldr.md
