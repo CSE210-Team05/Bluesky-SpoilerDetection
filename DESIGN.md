@@ -97,7 +97,7 @@ compatible.
    }
    ```
 
-### 2. Define the Evaluation-Time Policy
+### 2. Define the Evaluation-Time Policy — DONE
 
 1. Use `PostJob.received_at`, the timestamp captured at first intake, as
    `evaluation_time`. Apply the same policy to live Jetstream and JSON Lines
