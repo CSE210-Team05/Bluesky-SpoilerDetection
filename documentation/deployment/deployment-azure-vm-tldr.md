@@ -52,8 +52,8 @@ permissions and are difficult to attribute individually. An Ozone login is
 separate and does not grant SSH access.
 
 The team added a temporary rule allowing SSH attempts from any IP on December
-8, 2026; authentication still applies. The owner should remove that rule when
-it is no longer needed. The dashboard is **not public**: the SSH tunnel reaches
+8, 2026; authentication still applies. The dashboard is **not public**: the
+SSH tunnel reaches
 its loopback address on the VM. It can include recent post text.
 
 ## What to remember
