@@ -15,7 +15,7 @@ system, not a claim that the temporary labeler is running now.
 ## From post to warning
 
 ```mermaid
-flowchart LR
+flowchart TB
     Author["Post author"] -->|creates post| AuthorPDS["Author's PDS"]
     AuthorPDS -->|"repository events, via the network relay"| Jetstream["Jetstream"]
     Jetstream -->|post events| Pipeline["Spoiler pipeline:<br/>reader, detectors, publishers"]
@@ -73,12 +73,13 @@ Configuration, credentials, and the full failure table are in
 ## Label lifecycle
 
 ```mermaid
-stateDiagram-v2
-    [*] --> Unlabeled
-    Unlabeled --> Active: publisher label event accepted
-    Active --> Active: job redelivered, Ozone answers DuplicateExternalId
-    Active --> Active: identical label re-emitted another way, upserted
-    Active --> Negated: moderator removes the label in Ozone
+flowchart TB
+    None["No label"] -->|publisher's label event accepted| Active["Active spoiler label"]
+    Active -->|same job delivered again| Duplicate["Ozone answers DuplicateExternalId,<br/>label unchanged"]
+    Duplicate --> Active
+    Active -->|identical label emitted another way| Upsert["One label kept, with a new<br/>id, cts, and signature"]
+    Upsert --> Active
+    Active -->|moderator removes it in Ozone| Negated["Negated: record with neg true"]
 ```
 
 - **Create.** Ozone accepts the publisher's event and issues an active label.

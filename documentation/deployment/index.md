@@ -14,45 +14,50 @@ a demo, not a production deployment, and no backup has been tested.
 ## What runs where
 
 ```mermaid
-flowchart LR
-    subgraph Internet
-        Jetstream["Bluesky Jetstream"]
-        ModPDS["Moderator account's PDS"]
-        Consumers["Label consumers:<br/>Bluesky services, queryLabels"]
-        Teammate["Teammate's computer"]
-    end
-    subgraph VM["Temporary Azure VM, Ubuntu"]
+flowchart TB
+    Jetstream["Bluesky Jetstream"]
+    ModPDS["Moderator account's PDS"]
+    Consumers["Label consumers"]
+    Teammate["Teammate's computer"]
+    subgraph VM["Temporary Azure VM"]
         Caddy["Caddy<br/>public HTTPS"]
-        subgraph Compose["Docker Compose"]
-            Ozone["Ozone<br/>127.0.0.1:3000"]
-            Postgres[("PostgreSQL<br/>Docker volume")]
-        end
-        subgraph Unit["systemd: spoiler-pipeline.service"]
-            Pipeline["Coordinator, reader,<br/>detectors, publishers"]
-            Gateway["Metrics gateway and dashboard<br/>127.0.0.1:8765"]
-        end
-        Queues[("SQLite queues<br/>/var/lib/spoiler-pipeline")]
+        Ozone["Ozone container<br/>127.0.0.1:3000"]
+        Postgres[("PostgreSQL container")]
+        Pipeline["spoiler-pipeline.service<br/>coordinator and workers"]
+        Queues[("SQLite queues")]
+        Dashboard["Dashboard<br/>127.0.0.1:8765"]
         SSH["SSH server"]
     end
-    Jetstream -->|"post events (outbound WebSocket)"| Pipeline
-    Pipeline -->|"sign in, send label event (outbound HTTPS)"| ModPDS
-    ModPDS -->|"proxied label event (HTTPS)"| Caddy
-    Consumers -->|HTTPS| Caddy
+    Jetstream -->|post events| Pipeline
+    Pipeline -->|label events| ModPDS
+    ModPDS -->|proxied| Caddy
+    Consumers -->|read labels| Caddy
     Caddy --> Ozone
     Ozone --> Postgres
     Pipeline --> Queues
-    Gateway -->|reads| Queues
-    Teammate -->|"SSH (port 22)"| SSH
-    SSH -.->|"tunnel to loopback"| Gateway
+    Pipeline --> Dashboard
+    Teammate -->|SSH| SSH
+    SSH -.->|tunnel| Dashboard
 ```
 
-| Part | How it runs | Where it listens | Why |
-| --- | --- | --- | --- |
-| Caddy | System service, enabled at boot | Public HTTPS | Terminates HTTPS and forwards requests to Ozone, so Ozone itself is never exposed. Configured in `/etc/caddy/Caddyfile`. |
-| Ozone | Docker container `ghcr.io/bluesky-social/ozone:0.1` | `127.0.0.1:3000` | The labeler service. Only Caddy on the same machine can reach it. |
-| PostgreSQL | Docker container `postgres:14.11-bookworm` | Port mapping not recorded in these docs | Stores Ozone's data in the `ozone-spoiler-demo_ozone-postgres` Docker volume. |
-| Pipeline | systemd service `spoiler-pipeline.service`, run as the `spoiler-pipeline` Linux user | Dashboard on `127.0.0.1:8765` | Reads Jetstream, detects spoilers, and publishes labels. A dedicated user limits what the service can touch. |
-| SSH | Ubuntu SSH server, shared `azureuser` account | Port 22 | Teammates administer the VM and tunnel to the dashboard. See [VM access](deployment-vm-access.md). |
+| Part | How it runs | Where it listens |
+| --- | --- | --- |
+| Caddy | System service, enabled at boot | Public HTTPS |
+| Ozone | Docker container `ghcr.io/bluesky-social/ozone:0.1` | `127.0.0.1:3000` |
+| PostgreSQL | Docker container `postgres:14.11-bookworm` | Not recorded in these docs |
+| Pipeline | systemd service, as the `spoiler-pipeline` user | Dashboard on `127.0.0.1:8765` |
+| SSH | Ubuntu SSH server, shared `azureuser` account | Port 22 |
+
+- **Caddy** terminates HTTPS and forwards requests to Ozone, so Ozone itself
+  is never exposed to the internet. It is configured in `/etc/caddy/Caddyfile`.
+- **Ozone** is the labeler service. Because it listens only on loopback, only
+  Caddy on the same machine can reach it.
+- **PostgreSQL** stores Ozone's data in the `ozone-spoiler-demo_ozone-postgres`
+  Docker volume.
+- **The pipeline** reads Jetstream, detects spoilers, and publishes labels. It
+  runs as a dedicated Linux user, which limits what the service can touch.
+- **SSH** is how teammates administer the VM and tunnel to the dashboard; see
+  [VM access](deployment-vm-access.md).
 
 The Ozone image tag is not immutable. Record its digest before rebuilding if
 the exact version matters.

@@ -30,7 +30,7 @@ rolling back. The service runs under a dedicated Linux account; the SSH
 `azureuser` is the operator, not the pipeline process.
 
 ```mermaid
-flowchart LR
+flowchart TB
     Commit["Selected Git commit"] -->|unpack and install dependencies| Release["Release directory with Python environment"]
     Current["current: symbolic link"] -->|points to| Release
     Systemd["systemd service"] -->|starts coordinator through current| Current
@@ -43,7 +43,7 @@ flowchart LR
 A release moves through these steps:
 
 ```mermaid
-flowchart LR
+flowchart TB
     Select["Select and review commit"] --> Prepare["Prepare release and install dependencies"]
     Prepare --> Stop["Stop old coordinator and workers"]
     Stop --> Switch["Point current to new release"]
