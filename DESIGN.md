@@ -76,9 +76,10 @@ compatible.
    Omission means no scheduled rules. Keep `tags`, `label_value`, and `version`
    and their current behavior.
 2. Give each scheduled rule exactly three fields: `tags`, `starts_at`, and
-   `ends_at`. Require a non-empty array of keyword strings and ISO 8601
-   timestamps with `Z` or an explicit UTC offset. Use the file's existing
-   `label_value` for every positive result.
+   `ends_at`. Require a non-empty array of keyword strings and whole-second
+   RFC 3339 timestamps: `YYYY-MM-DDTHH:MM:SS` followed by `Z` or `±HH:MM`.
+   Support UTC years 0001–9999; reject fractional seconds and leap seconds.
+   Use the file's existing `label_value` for every positive result.
 3. Document this example; keep the repository's default tag file unchanged:
 
    ```json
@@ -100,8 +101,9 @@ compatible.
 
 1. Use `PostJob.received_at`, the timestamp captured at first intake, as
    `evaluation_time`. Apply the same policy to live Jetstream and JSON Lines
-   replay. Replaying an old post evaluates its new intake time, not its
-   `createdAt` or Jetstream `time_us`.
+   replay. Newly accepted replay jobs use replay intake time, not `createdAt`
+   or Jetstream `time_us`. Events at or below the stored stream cursor are
+   skipped; existing queued jobs retain their first stored timestamp.
 2. For queued posts, retries, and expired leases, reuse the stored
    `received_at`. Processing after a boundary must not change eligibility.
    For example, a post received inside a window remains eligible when the
@@ -123,12 +125,12 @@ compatible.
 2. Normalize keywords with the existing trim, blank-removal, and exact-duplicate
    removal policy. Reject scheduled rules that have no keywords afterward.
    Preserve existing unscheduled configuration behavior.
-3. Parse schedule timestamps with `datetime.fromisoformat`, require timezone
-   information, convert to UTC, and store numeric UTC timestamps. Reject
+3. Check the exact timestamp format above before `datetime.fromisoformat`.
+   Convert to UTC and store integer UTC seconds so valid boundaries remain
+   distinct. Reject UTC dates outside the supported range,
    malformed rules, non-string scheduled keywords, missing or unknown rule
-   fields, invalid
-   timestamps, and `starts_at >= ends_at`. Name the rule index and offending
-   field in each error.
+   fields, invalid timestamps, and `starts_at >= ends_at`. Name the rule index
+   and offending field in each error.
 4. Make `load_detector()` in
    `spoiler_interface/spoiler_core/spoiler_detector.py` use `load_rules()`.
    In `coordinator.py`, validate the selected `detectors.tag_config` through
@@ -137,11 +139,13 @@ compatible.
 
 ### 4. Pass the Stored Timestamp to Classification
 
-1. Add a required `evaluation_time: float` field to `SpoilerItem` in
-   `spoiler_interface/spoiler_interface.py`.
+1. Add `evaluation_time: float | None = None` to `SpoilerItem` in
+   `spoiler_interface/spoiler_interface.py`. Preserve two-argument construction
+   for unscheduled inputs; scheduled classification must reject missing times.
 2. In `SpoilerWorkerInterface.get_items()`, populate it from
    `delivery.job.received_at`. Update direct `SpoilerItem` construction in
-   tests to supply an explicit timestamp.
+   scheduling tests to supply an explicit timestamp; retain a compatibility
+   test using two-argument construction with an unscheduled detector.
 3. In `isSpoiler()`, pass `item.evaluation_time` to
    `detector.detect(item.text, evaluation_time=item.evaluation_time)`.
    Update detector test doubles to accept that keyword argument.
@@ -170,7 +174,8 @@ compatible.
 
 1. Add `tests/test_scheduled_rules.py`. Test omitted and empty schedules,
    normalization, equivalent UTC offsets, `Z`, invalid types, missing fields,
-   naive timestamps, empty keywords, and equal or reversed boundaries.
+   naive timestamps, invalid separators, fractional and leap seconds, supported
+   date limits, empty keywords, and equal or reversed boundaries.
 2. Test matching at `start - 1`, `start`, `start + 1`, `end - 1`, `end`, and
    `end + 1` seconds. Cover overlaps, duplicate keywords, unscheduled matches,
    unmatched text, case differences, and whole-word boundaries.
@@ -180,6 +185,8 @@ compatible.
    positive and negative outcomes without real-time sleeps.
 4. Add backlog and replay tests: delay processing across both boundaries;
    replay old `createdAt` and `time_us` values at controlled intake times.
+   Test fresh intake separately from cursor-suppressed duplicates. Assert
+   skipped duplicates create no new work and pending jobs keep their timestamp.
    Assert that only the stored intake timestamp determines eligibility.
 5. Extend the failure tests in `tests/test_pipeline.py`. Fail classification
    and label insertion, then retry across boundaries. Also reclaim an expired
@@ -193,8 +200,11 @@ compatible.
    coordinator startup and verify the worker CLI loads saved schedules.
    Use `tests/process_harness.py` for bounded coordinator restart checks on
    POSIX. Seed temporary queues through their public APIs with predetermined
-   post timestamps, then launch the coordinator with the saved rules. Verify
-   descendant cleanup. Use no live labeler or files under `data/`.
+   post timestamps. Launch the coordinator, stop with a known job unfinished,
+   advance the controlled time across a boundary, and relaunch with the same
+   queues and rules. Assert the original evaluation timestamp, expected
+   decision, one logical label job, and descendant cleanup after both runs.
+   Use no live labeler or files under `data/`.
 
 ### 7. Update Documentation
 
@@ -232,6 +242,10 @@ compatible.
 3. Retain the existing all-positive benchmark and
    `config/performance.json` requirements. Record performance JSON and profile
    output using the procedure in `documentation/quality-gates.md`.
+   Add a supplementary run with fixed intake timestamps, active scheduled
+   keywords, and no unscheduled keywords. Keep every event positive through
+   real classification; record rule count, throughput, and profile beside the
+   existing baseline. This measurement does not change the required gate.
 4. Add `documentation/scheduled-rules-evidence.md` with the source commit,
    normalized configuration, controlled timestamps, expected and observed
    outcomes, test results, and performance artifact references. Include the
