@@ -33,7 +33,7 @@ the badge; they do not independently show the refresh or sign-in steps.
 - [Controlled post with Spoiler badge](images/subscription-labeled-post.png)
 - [Controlled post without badge after unsubscribe](images/subscription-unsubscribed-post.png)
 
-The test used Bluesky web; browser and version were not recorded. The screenshot
+The test used Bluesky web in Google Chrome 158.0.8127.108 (arm64). The screenshot
 of the direct post shows a badge with the post text visible, not a covered post.
 Presentation may differ between a feed and a direct post view, between clients,
 and as settings propagate. The **Hide** setting was not tested as part of this
