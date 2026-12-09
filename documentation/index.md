@@ -7,6 +7,7 @@ multi-process pipeline whose capacity and health can be measured locally.
 The documentation covers the supported operational path and the checks that
 protect it:
 
+- [Subscribe to spoiler protection](subscription.md) explains how to use the labeler.
 - [Pipeline](pipeline.md) describes component boundaries and delivery guarantees.
 - [Operations](operations.md) explains local startup, configuration, and metrics.
 - [Quality gates](quality-gates.md) documents coverage and throughput requirements.
