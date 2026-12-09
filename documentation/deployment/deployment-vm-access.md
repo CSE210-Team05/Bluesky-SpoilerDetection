@@ -138,5 +138,6 @@ For the recorded controlled live test, see
   fingerprint with the VM owner before taking any further action.
 
 The VM owner can consult Microsoft's [SSH troubleshooting guide](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/detailed-troubleshoot-ssh-connection)
-for Azure networking and VM-side checks. For the deployment, dashboard, and
-controlled live-test procedures, use the [live test guide](deployment-live-test.md).
+for Azure networking and VM-side checks. For releases, see
+[Releases and rollback](deployment-pipeline.md); for the controlled live test,
+see the [live test guide](deployment-live-test.md).

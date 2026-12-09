@@ -1,35 +1,80 @@
-# MVP spoiler label
+# The spoiler label
 
-## What is the label?
+The labeler offers exactly one label, `spoiler`, for spoilers across all kinds
+of entertainment. One broad label keeps the first version simple for both the
+detector and subscribers; topic-specific labels are not part of the MVP.
+Terms such as labeler and DID are defined in the [glossary](glossary.md).
 
-- One custom label for spoilers across entertainment topics; no topic-specific labels in the MVP.
-- Identifier: `spoiler`; display name: **Spoiler**.
-- Proposed description: “May reveal important details about a story, game, event, or other entertainment.”
+## The published definition
 
-## How does the labeler offer it?
+A labeler describes its labels in a public `app.bsky.labeler.service` record:
+`policies.labelValues` lists the values it uses, and
+`policies.labelValueDefinitions` tells clients how to name and display each
+one. Bluesky clients read this record, so it determines what subscribers see
+in their moderation settings. See [Creating a labeler](https://atproto.com/guides/creating-a-labeler)
+and [label behavior](https://atproto.com/guides/labels).
 
-- Publish an `app.bsky.labeler.service` record with `spoiler` in `policies.labelValues` and its definition in `policies.labelValueDefinitions`.
-- Include the identifier, display name and description in the definition; names and descriptions live in `locales`.
-- Use a labeler account and service identity; subscribers choose the labeler, whose identity is the source of its labels. [Creating a labeler](https://atproto.com/guides/creating-a-labeler) · [Subscriptions](https://atproto.com/guides/subscriptions)
+| Field | Published value | What it means |
+| --- | --- | --- |
+| `identifier` | `spoiler` | The label value the publisher sends and Ozone issues. |
+| Locale name (`en`) | **Spoiler** | The name subscribers see. |
+| Locale description (`en`) | "May reveal important details about a story, game, event, or other entertainment." | The explanation shown with the label. |
+| `blurs` | `content` | Covers the post content, including text, rather than only media. |
+| `severity` | `inform` | A neutral notice rather than an alert. |
+| `defaultSetting` | `warn` | Subscribers get a warning unless they choose otherwise. |
+| `adultOnly` | `false` | Not restricted to adult-content settings. |
 
-## How should it appear?
+The rationale: cover post content with a neutral warning by default, and let
+each subscriber choose to warn, hide, or ignore where their client supports it.
 
-- Proposed: `blurs: content`, `severity: inform`, `defaultSetting: warn`, `adultOnly: false`.
-- Rationale: cover post content, including text, with a neutral warning by default; subscribers can choose warn, hide, or ignore where supported. [Label behavior](https://atproto.com/guides/labels)
+### Observed record (2026-12-09)
 
-## What is needed to set it up?
+At 2026-12-09T05:58:45Z, an unauthenticated read-only request returned the
+values above for the labeler `210-spoilerlabel-1.bsky.social`
+(`did:plc:4yghks6ix2pdfkxwir4xl6ol`):
 
-- A dedicated labeler account, service identity, publicly reachable labeler service, and secure signing credentials.
-- A labeler service such as [Ozone](https://atproto.com/guides/using-ozone), separate from the Python pipeline.
-- A publisher that sends a `spoiler` label for the target post URI and CID. The controlled demo and its evidence are described in the [system overview](ozone/ozone-system-overview.md).
+```shell
+curl 'https://public.api.bsky.app/xrpc/app.bsky.labeler.getServices?dids=did:plc:4yghks6ix2pdfkxwir4xl6ol&detailed=true'
+```
 
-## How does the pipeline publish it?
+| Response field | Observed value |
+| --- | --- |
+| Record URI | `at://did:plc:4yghks6ix2pdfkxwir4xl6ol/app.bsky.labeler.service/self` |
+| Record CID | `bafyreicr4ry7gt7wrwbhogomfb6se7son66zjx2l7pc772cdz4mjl6euii` |
+| `policies.labelValues` | `["spoiler"]` |
+| `identifier` | `spoiler` |
+| `defaultSetting` | `warn` |
+| Locale name | `Spoiler` (`lang: en`) |
+| `indexedAt` | `2026-12-03T00:29:53.259Z` |
 
-- The publisher emits `tools.ozone.moderation.emitEvent` with a `modEventLabel` (`createLabelVals: ["spoiler"]`) on the post's `com.atproto.repo.strongRef` (URI + CID), proxied through the authorized moderator account's PDS. That account needs Ozone's moderator role.
-- Configuration, credentials, failure handling, and idempotency are in [Live label publishing](operations.md#live-label-publishing).
-- A re-emitted identical label is upserted by Ozone on `(src, uri, cid, val)`: one label remains, with a new id, `cts`, and signature.
+`indexedAt` is when Bluesky's app view indexed this version of the record. This
+is a dated observation; the record can be changed by the labeler account.
 
-## What has been observed?
+## What is needed to run it
+
+- A dedicated labeler account and service identity, a publicly reachable
+  labeler service, and secure signing credentials.
+- A labeler service such as [Ozone](https://atproto.com/guides/using-ozone),
+  separate from the Python pipeline. The demo's setup is described in
+  [Azure deployment](deployment/index.md).
+- A publisher that sends a `spoiler` label for the target post URI and CID; see
+  [how labeling works](ozone/ozone-system-overview.md).
+
+## How the pipeline publishes it
+
+- The publisher emits `tools.ozone.moderation.emitEvent` with a `modEventLabel`
+  (`createLabelVals: ["spoiler"]`) on the post's `com.atproto.repo.strongRef`
+  (URI and CID), proxied through the authorized moderator account's PDS. That
+  account needs Ozone's moderator role.
+- The label value comes from `label_value` in `config/spoiler_tags.json`. The
+  coordinator refuses live publishing unless it matches `^[a-z-]+$` and is at
+  most 128 bytes.
+- Configuration, credentials, failure handling, and idempotency are in
+  [Live label publishing](operations.md#live-label-publishing).
+- A re-emitted identical label is upserted by Ozone on `(src, uri, cid, val)`:
+  one label remains, with a new id, `cts`, and signature.
+
+## What has been observed
 
 A temporary Ozone deployment issued real labels in controlled tests, and
 operators observed subscriber display and label correction. See the

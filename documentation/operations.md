@@ -24,7 +24,10 @@ python coordinator.py --max-events 100
 
 ## Configuration
 
-Runtime settings live in `config/pipeline.json`. The most consequential
+Runtime settings live in `config/pipeline.json`. Every key, with its type,
+default, and effect, is listed in the
+[configuration reference](operations/configuration-reference.md). If
+something goes wrong, see [Troubleshooting](operations/troubleshooting.md). The most consequential
 capacity settings are the number of post and label shards, detector workers,
 publisher workers, and each worker's batch and polling values.
 
@@ -59,7 +62,7 @@ that are not about media, so expect some false positives.
 
 | Field | Purpose | Default if omitted |
 | --- | --- | --- |
-| `tags` | Unscheduled keywords to match using the [classification rule](pipeline.md#classification-rule). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array disables unscheduled matching; eligible scheduled rules can still match. | Required |
+| `tags` | Unscheduled keywords to match using the [classification rule](architecture/detection.md#keyword-matching). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array disables unscheduled matching; eligible scheduled rules can still match. | Required |
 | `label_value` | Label value stored on every positive label job, independent of the matching tag. | `spoiler` |
 | `version` | Detector version stored on positive label jobs. Set it explicitly to identify the configured rules. | `keyword-v1` |
 
@@ -289,9 +292,9 @@ For access, a safe one-post replay, verification, and correction, see the
 
 A controlled real-service test is recorded in [Ozone publication evidence](ozone/ozone-publication-evidence.md).
 
-To verify automatic labeling from live Jetstream with controlled posts, follow
-the [automatic labeling verification](deployment/deployment-automatic-labeling-verification.md)
-procedure and record the observations described there.
+To verify automatic labeling from live Jetstream with controlled posts, use
+the [controlled live pipeline test](deployment/deployment-live-test.md) and
+record the observations described there.
 
 Publishers default to `publishers.mode: "dry-run"`: they print and acknowledge
 simulated labels without contacting Bluesky. `"controlled"` publishes only for
@@ -392,8 +395,11 @@ discarded events at roughly half-second intervals while events arrive, and
 flushes on clean shutdown or reconnect. An accepted post and its cursor are
 still committed together immediately. A crash can replay discarded events
 since the last checkpoint, and stream event totals can temporarily lag.
-This filter also applies to replay. Jetstream's legacy subscription does not
-provide the author filter required here, so the reader filters locally.
+This filter also applies to replay. The reader filters locally: it does not
+send Jetstream's `wantedDids` parameter, which the
+[Jetstream (legacy) documentation](https://github.com/bluesky-social/jetstream-legacy#consuming-jetstream)
+describes for `/subscribe` with up to 10,000 DIDs. Jetstream therefore still
+sends the reader the public post stream.
 
 ### Failure handling
 
@@ -432,24 +438,12 @@ instead of calling `createSession` again.
 
 ### Correct an incorrect label in Ozone
 
-An authorized moderator can remove a label through the Ozone web interface:
-
-1. Sign in to the Ozone service and find the affected post by its Bluesky URL
-   or AT URI. Confirm the subject and its currently applied label.
-2. Open **Take Action**, choose **Label**, and deselect the active `spoiler`
-   chip so it is no longer highlighted. Add a reason for the action if useful.
-3. Submit the action and confirm the moderation history reports `spoiler` as
-   removed. The action affects only the selected subject.
-4. Verify the service's `com.atproto.label.queryLabels` response for that post
-   and labeler DID. The tested Ozone service returned a `spoiler` record with
-   `neg: true`; a returned label record is therefore not necessarily active.
-5. Check the post from a subscribed Bluesky account with a warning preference.
-   Refresh or reopen the feed and allow time for the correction to propagate.
-
-The controlled correction and its observed subscriber result are recorded in
-[Ozone publication evidence](ozone/ozone-publication-evidence.md). This is an Ozone
-UI workflow; the publisher does not provide a correction command. Label
-removal does not erase the pipeline's published-job idempotency history.
+Labels are corrected by an authorized moderator in the Ozone web interface;
+the publisher has no correction command. Follow
+[Correct a label](ozone/ozone-operator-runbook.md#6-correct-a-label) in the
+operator runbook. A correction does not erase the pipeline's published-label
+history, so the pipeline does not publish the same label for that post
+version again.
 
 ### Idempotency
 
