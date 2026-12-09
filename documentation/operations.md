@@ -59,7 +59,7 @@ that are not about media, so expect some false positives.
 
 | Field | Purpose | Default if omitted |
 | --- | --- | --- |
-| `tags` | Unscheduled keywords to match using the [classification rule](pipeline.md#classification-rule). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array disables unscheduled matching; eligible scheduled rules can still match. | Required |
+| `tags` | Unscheduled keywords to match using the [classification rule](architecture/detection.md#keyword-matching). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array disables unscheduled matching; eligible scheduled rules can still match. | Required |
 | `label_value` | Label value stored on every positive label job, independent of the matching tag. | `spoiler` |
 | `version` | Detector version stored on positive label jobs. Set it explicitly to identify the configured rules. | `keyword-v1` |
 

@@ -5,6 +5,36 @@ implementation in a private `*_core` directory below it. Other components use
 the interface, never the core or the database directly. This keeps storage
 and transport details replaceable without touching their consumers.
 
+## Summary
+
+| Component | Responsibility | Durable state |
+| --- | --- | --- |
+| Coordinator | Starts, supervises, and stops the complete process group | None, apart from the supervision status file |
+| Bluesky interface | Filters Jetstream events, checkpoints the cursor, and owns the post queue | Post queue shards |
+| Spoiler interface | Claims posts and durably hands positive results to the label queue | Label queue shards |
+| Detector | Pure classification plus a thin worker loop | None |
+| Publisher | Publishes CID-scoped labels and acknowledges successes | Publication history in the label shards |
+| Metrics gateway | Samples aggregate queue state and serves the local dashboard | In-memory snapshot |
+
+## Process tree
+
+Everything runs as child processes of one coordinator. The numbers of
+detectors and publishers come from `detectors.workers` and
+`publishers.workers`.
+
+```mermaid
+flowchart TB
+    C[coordinator.py]
+    C -->|1. start, wait for /health| G[metrics.gateway<br/>critical, not restarted]
+    C -->|2. start| D[detector-1 ... detector-N<br/>restarted on exit]
+    C -->|3. start| P[publisher-1 ... publisher-M<br/>restarted on exit,<br/>halted as a group on 78 or 79]
+    C -->|4. start| R[reader<br/>stops the pipeline on error]
+    D --- PS[(Post shard i mod post_shards)]
+    D --- LS[(Every label shard)]
+    P --- LP[(Label shard i mod label_shards)]
+    R --- AP[(Every post shard)]
+```
+
 ## Coordinator
 
 `coordinator.py` is the only command an operator runs. It:

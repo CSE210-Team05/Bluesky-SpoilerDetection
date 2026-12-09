@@ -22,7 +22,6 @@ nav:
       - Failure handling: architecture/failure-handling.md
       - Metrics and dashboard: architecture/observability.md
       - Decisions and open questions: architecture/decisions.md
-      - Pipeline: pipeline.md
   - Deployment (Azure):
       - Azure deployment: deployment/index.md
       - VM access: deployment/deployment-vm-access.md

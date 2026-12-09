@@ -29,6 +29,21 @@ A few requirements shape almost every decision in the code:
 
 ## How work flows
 
+```mermaid
+flowchart TB
+    J[Bluesky Jetstream] -->|post-create events| R[Reader]
+    R -->|save post and cursor together| PQ[(Post queue<br/>SQLite shards)]
+    PQ -->|claim| D[Detector workers]
+    D -->|positive results only| LQ[(Label queue<br/>SQLite shards)]
+    LQ -->|claim| P[Publisher workers]
+    P -->|emitEvent, or print in dry run| O[Ozone labeler]
+    PQ -.->|read-only counters| G[Metrics gateway]
+    LQ -.->|read-only counters| G
+    G -->|loopback HTTP| B[Dashboard in a local browser]
+```
+
+Solid arrows carry work; dotted arrows are read-only metrics. In order:
+
 1. The **reader** receives events from Jetstream and keeps only new
    `app.bsky.feed.post` records.
 2. In one transaction it saves each accepted post as a job in the **post

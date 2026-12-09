@@ -9,7 +9,7 @@ The documentation covers the supported operational path and the checks that
 protect it:
 
 - [Subscribe to spoiler protection](subscription.md) explains how to use the labeler.
-- [Pipeline](pipeline.md) describes component boundaries and delivery guarantees.
+- [Architecture](architecture/index.md) describes component boundaries and delivery guarantees.
 - [Operations](operations.md) explains local startup, configuration, and metrics.
 - [Quality gates](quality-gates.md) documents coverage and throughput requirements.
 
@@ -24,17 +24,17 @@ section, and contributor workflow is in
 
 ## Data flow
 
-```text
-Bluesky Jetstream
-        |
-        v
- durable post queue -> detector workers -> durable label queue -> publisher workers
-        |                    |                    |                  |
-        `--------------------+--------------------+------------------'
-                                     |
-                              metrics snapshot
-                                     |
-                              local dashboard
+```mermaid
+flowchart TB
+    J[Bluesky Jetstream] --> R[Reader]
+    R --> PQ[(Durable post queue)]
+    PQ --> D[Detector workers]
+    D -->|spoilers only| LQ[(Durable label queue)]
+    LQ --> P[Publisher workers]
+    P --> O[Ozone labeler]
+    PQ -.-> M[Metrics snapshot]
+    LQ -.-> M
+    M -.-> DB[Local dashboard]
 ```
 
 The reader saves accepted posts and advances its cursor in one transaction.

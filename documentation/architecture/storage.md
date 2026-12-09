@@ -73,5 +73,9 @@ protection. Older code versions and directly started workers do not take
 these locks, so stop every pipeline process before upgrading, and never
 delete lock files while a coordinator may be running.
 
+WAL mode, short transactions, indexes on claimable jobs, and bounded worker
+buffers reduce contention, but SQLite still has limits. Check the
+[throughput gate](../quality-gates.md) before raising production load.
+
 Whether a dedicated broker is ever needed is an open question; see
 [Decisions and open questions](decisions.md).
