@@ -159,7 +159,7 @@ compatible.
    attempts, and label identity unchanged. Publisher retries consume the
    existing label job and do not evaluate schedules again.
 
-### 5. Evaluate Windows in the Detector
+### 5. Evaluate Windows in the Detector — DONE
 
 1. Extend `KeywordSpoilerDetector` to accept normalized scheduled rules;
    default to an empty collection. Compile all keyword patterns once using
