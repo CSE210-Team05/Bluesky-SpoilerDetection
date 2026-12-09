@@ -6,7 +6,7 @@ replaced: ``FakeOzone`` answers ``createSession`` and ``emitEvent`` and records
 every request in files, so a separate process can share its state.
 
 ``FakeOzone`` models the service behavior recorded in
-``documentation/ozone-publication-evidence.md``: an ``emitEvent`` whose
+``documentation/ozone/ozone-publication-evidence.md``: an ``emitEvent`` whose
 ``externalId`` was already accepted for the same subject is answered with
 HTTP 400 ``DuplicateExternalId``.
 """

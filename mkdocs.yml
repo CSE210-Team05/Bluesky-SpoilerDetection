@@ -15,17 +15,26 @@ nav:
   - MVP spoiler label: spoiler-label.md
   - Subscribe to spoiler protection: subscription.md
   - Operations: operations.md
-  - Azure VM access: azure-vm-access.md
-  - Azure pipeline service: azure-pipeline.md
-  - Ozone operator runbook: ozone-operator-runbook.md
+  - Ozone and Azure:
+      - System overview: ozone/ozone-system-overview.md
+      - Ozone TL;DR: ozone/ozone-tldr.md
+      - Azure VM TL;DR: deployment/deployment-azure-vm-tldr.md
+      - Pipeline deployment TL;DR: deployment/deployment-pipeline-tldr.md
+      - VM access: deployment/deployment-vm-access.md
+      - Pipeline deployment: deployment/deployment-pipeline.md
+      - Controlled live test: deployment/deployment-live-test.md
+      - Manual labeling test: deployment/deployment-automatic-labeling-verification.md
+      - Ozone operator runbook: ozone/ozone-operator-runbook.md
+      - Ozone publication evidence: ozone/ozone-publication-evidence.md
   - Quality gates: quality-gates.md
   - Scheduled rule evidence: scheduled-rules-evidence.md
   - Automatic detection evidence: automatic-detection-evidence.md
-  - Ozone publication evidence: ozone-publication-evidence.md
-  - Automatic labeling verification: automatic-labeling-verification.md
-  - Automatic labeling evidence: automatic-labeling-evidence.md
+
+extra_javascript:
+  - javascripts/mermaid.js
 
 markdown_extensions:
+  - fenced_code
   - admonition
   - tables
   - toc:
