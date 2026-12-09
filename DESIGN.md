@@ -70,7 +70,7 @@ compatible.
 
 ## Implementation Plan
 
-### 1. Define the Configuration
+### 1. Define the Configuration — DONE
 
 1. Add an optional `scheduled_rules` array to the existing tag-file format.
    Omission means no scheduled rules. Keep `tags`, `label_value`, and `version`
