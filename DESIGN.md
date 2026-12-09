@@ -229,7 +229,7 @@ compatible.
    Keep the dashboard's configuration display documented as file values; it
    does not prove a worker's loaded rules or a queued post's eligibility.
 
-### 8. Validate and Attach Evidence
+### 8. Validate and Attach Evidence — DONE
 
 1. Run the focused scheduling and pipeline tests while implementing:
 
