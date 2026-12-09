@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import closing
 from io import BytesIO
 import json
 import os
@@ -19,9 +20,10 @@ import pytest
 
 import coordinator
 from Bluesky_interface.post_fetcher_core import post_fetcher
-from Bluesky_interface.post_fetcher_interface import PostQueue
+from Bluesky_interface.post_fetcher_interface import PostJob, PostQueue
 from label_publisher import publisher
 from metrics import gateway, snapshot
+from spoiler_interface.rules import ScheduledRule
 from spoiler_interface.spoiler_core import spoiler_detector
 from spoiler_interface.spoiler_interface import (
     LabelJob,
@@ -33,6 +35,7 @@ from spoiler_interface.spoiler_interface import (
 )
 from Bluesky_interface.post_fetcher_interface import ShardedPostQueue
 from process_harness import group_is_running, owned_process
+import scheduled_runtime_fixture
 from jetstream_smoke import verify_counts
 
 
@@ -495,6 +498,134 @@ def test_bounded_coordinator_replay_completes_unique_posts(tmp_path: Path) -> No
         labels.close()
 
 
+@pytest.mark.parametrize("hold", [True, False])
+def test_scheduled_fixture_preserves_component_arguments(tmp_path: Path, hold: bool) -> None:
+    original = (sys.executable, "-m", "spoiler_interface.spoiler_core.spoiler_detector",
+                "--config", str(tmp_path / "tags.json"), "--post-database", str(tmp_path / "posts.sqlite3"))
+    wrapped = scheduled_runtime_fixture.fixture_command(
+        original, clock_file=tmp_path / "clock.txt", probe_file=tmp_path / "probe.json", hold=hold,
+    )
+    assert wrapped[0] == original[0]
+    assert wrapped[wrapped.index("--module") + 1] == original[2]
+    assert wrapped[wrapped.index("--") + 1:] == original[3:]
+    assert ("--hold" in wrapped) is hold
+
+
+def test_scheduled_fixture_rejects_unknown_commands(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="known Python module"):
+        scheduled_runtime_fixture.fixture_command(
+            (sys.executable, "-c", "pass"), clock_file=tmp_path / "clock.txt", probe_file=tmp_path / "probe.json", hold=False,
+        )
+
+
+@pytest.mark.parametrize(("evaluation_time", "expected"), [(15.0, True), (25.0, False)])
+def test_scheduled_fixture_observes_real_classification_without_replacing_it(
+    tmp_path: Path, evaluation_time: float, expected: bool,
+) -> None:
+    class LocalDetector(spoiler_detector.KeywordSpoilerDetector):
+        pass
+
+    clock, probe = tmp_path / "clock.txt", tmp_path / "probe.json"
+    clock.write_text("100", encoding="utf-8")
+    scheduled_runtime_fixture.record_detection(
+        SimpleNamespace(KeywordSpoilerDetector=LocalDetector), clock_file=clock, probe_file=probe, hold=False,
+    )
+    detector = LocalDetector([], scheduled_rules=[ScheduledRule(("orbitfall",), 10, 20)])
+    assert detector.detect("held orbitfall", evaluation_time=evaluation_time).is_spoiler is expected
+    observed = json.loads(probe.read_text(encoding="utf-8"))
+    assert observed["evaluation_time"] == evaluation_time and observed["processing_time"] == 100.0
+    assert observed["state"] == "classified" and observed["decision"] is expected
+    assert not detector.detect("ordinary", evaluation_time=15).is_spoiler
+    assert json.loads(probe.read_text(encoding="utf-8")) == observed
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bounded harness owns POSIX process groups")
+def test_bounded_scheduled_coordinator_restart_keeps_unfinished_intake_context(tmp_path: Path) -> None:
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({
+        "tags": [], "label_value": "spoiler", "version": "scheduled-restart-v1",
+        "scheduled_rules": [{"tags": ["orbitfall"], "starts_at": "1970-01-01T00:00:10Z",
+                             "ends_at": "1970-01-01T00:00:20Z"}],
+    }), encoding="utf-8")
+    saved_rules = tags.read_bytes()
+    config = _pipeline_config(tmp_path)
+    config["reader"].update(enabled=True, stream_id="scheduled-restart")
+    config["detectors"].update(workers=2, batch_size=1, poll_seconds=0.01, tag_config=str(tags))
+    config["publishers"].update(workers=1, dry_run=True, poll_seconds=0.01)
+    config["supervision"].update(poll_seconds=0.01, max_restarts=0, shutdown_timeout_seconds=1,
+                                 status_file=str(tmp_path / "status.json"))
+    config_path, replay = tmp_path / "pipeline.json", tmp_path / "empty.jsonl"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    replay.write_text("", encoding="utf-8")
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts:
+        seeded = []
+        for sequence, received_at, text in ((1, 9.0, "before orbitfall"), (2, 15.0, "held orbitfall")):
+            job = PostJob.create(
+                stream_id="scheduled-restart", sequence=sequence, operation_index=0,
+                post_uri=f"at://did:plc:fixture/app.bsky.feed.post/{sequence}", post_cid=f"cid-{sequence}",
+                author_did="did:plc:fixture", text=text, received_at=received_at,
+            )
+            assert posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=sequence, now=received_at) == 1
+            seeded.append(job)
+
+    def state(now: float) -> tuple[dict, dict]:
+        post_paths = coordinator.configured_post_shard_paths(tmp_path / "posts.sqlite3", 1)
+        label_paths = coordinator.configured_label_shard_paths(tmp_path / "labels.sqlite3", 1)
+        with closing(ShardedPostQueue(post_paths, migrate=False)) as posts, closing(ShardedLabelQueue(label_paths, migrate=False)) as labels:
+            return posts.metrics(now=now), labels.metrics(now=now)
+
+    clock, first_probe, second_probe = tmp_path / "clock.txt", tmp_path / "first.json", tmp_path / "second.json"
+    clock.write_text("15", encoding="utf-8")
+    launcher = str(Path(scheduled_runtime_fixture.__file__).resolve())
+    production_args = ("--config", str(config_path), "--input", str(replay))
+    with owned_process(
+        [sys.executable, launcher, "--clock-file", str(clock), "--probe-file", str(first_probe),
+         "--hold", "--", *production_args], cwd=coordinator.PROJECT_ROOT, output=tmp_path / "first.log",
+    ) as first:
+        deadline = coordinator.time.monotonic() + 15
+        while True:
+            assert first.poll() is None, (tmp_path / "first.log").read_text(encoding="utf-8")
+            if first_probe.exists():
+                post_metrics, label_metrics = state(15)
+                if post_metrics["acknowledged_total"] == 1 and post_metrics["leased"] == 1:
+                    assert label_metrics["enqueued_total"] == 0
+                    break
+            assert coordinator.time.monotonic() < deadline, "scheduled worker did not reach the held item"
+            coordinator.time.sleep(0.02)
+        observed = json.loads(first_probe.read_text(encoding="utf-8"))
+        assert observed["state"] == "claimed" and observed["evaluation_time"] == 15.0
+        first.send_signal(signal.SIGTERM)
+        assert first.wait(timeout=10) == 0
+    assert not group_is_running(first.pid)
+    post_metrics, label_metrics = state(15)
+    assert post_metrics["acknowledged_total"] == 1 and post_metrics["available"] == 1
+    assert label_metrics["enqueued_total"] == 0
+    # Cross the schedule end and the stopped worker's lease expiry deterministically.
+    clock.write_text("100", encoding="utf-8")
+    with owned_process(
+        [sys.executable, launcher, "--clock-file", str(clock), "--probe-file", str(second_probe),
+         "--", *production_args], cwd=coordinator.PROJECT_ROOT, output=tmp_path / "second.log",
+    ) as second:
+        assert second.wait(timeout=20) == 0, (tmp_path / "second.log").read_text(encoding="utf-8")
+    assert not group_is_running(second.pid)
+    observed = json.loads(second_probe.read_text(encoding="utf-8"))
+    assert observed["state"] == "classified" and observed["decision"] is True
+    assert observed["evaluation_time"] == 15.0 and observed["processing_time"] == 100.0
+    assert tags.read_bytes() == saved_rules
+    post_metrics, label_metrics = state(100)
+    assert post_metrics["ingested_total"] == post_metrics["acknowledged_total"] == 2
+    assert label_metrics["enqueued_total"] == label_metrics["published_total"] == 1
+    for metrics in (post_metrics, label_metrics):
+        assert metrics["available"] == metrics["leased"] == metrics["dead"] == 0
+    with closing(ShardedLabelQueue(coordinator.configured_label_shard_paths(tmp_path / "labels.sqlite3", 1), migrate=False)) as labels:
+        expected = LabelJob.create(post_uri=seeded[1].post_uri, post_cid=seeded[1].post_cid,
+                                   label_value="spoiler", detector_version="scheduled-restart-v1",
+                                   pipeline_started_at=15, text=seeded[1].text)
+        assert not labels.enqueue(expected)
+        history = labels.recent_spoilers()
+        assert len(history) == 1 and history[0]["text"] == seeded[1].text
+
+
 @pytest.mark.skipif(os.name != "posix", reason="bounded harness owns POSIX process groups")
 def test_owned_process_cleans_descendants_on_assertion_failure(tmp_path: Path) -> None:
     child_pid = tmp_path / "child.pid"
@@ -637,11 +768,26 @@ def test_saved_schedules_validate_in_coordinator_and_worker_cli(
     assert (detector.tags, detector.label_value, detector.version) == (
         ("spoiler",), "cw", "scheduled-config-v1",
     )
+    monkeypatch.setattr(coordinator.time, "time", lambda: 100.0)
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts:
+        for sequence, received_at in ((1, 0.0), (2, 1.0)):
+            job = PostJob.create(
+                stream_id="saved-cli", sequence=sequence, operation_index=0,
+                post_uri=f"at://did:plc:fixture/app.bsky.feed.post/{sequence}", post_cid=f"cid-{sequence}",
+                author_did="did:plc:fixture", text="FINALE!", received_at=received_at,
+            )
+            assert posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=sequence, now=received_at) == 1
     assert spoiler_detector.main([
         "--config", str(tags), "--post-database", str(tmp_path / "posts.sqlite3"),
         "--label-database", str(tmp_path / "labels.sqlite3"), "--once",
     ]) == 0
-    assert json.loads(capsys.readouterr().out)["claimed"] == 0
+    assert json.loads(capsys.readouterr().out) == {"claimed": 2, "positive": 1, "negative": 1, "failed": 0}
+    with closing(PostQueue(tmp_path / "posts.sqlite3", migrate=False)) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3", migrate=False)) as labels:
+        assert posts.metrics()["acknowledged_total"] == 2
+        delivered = labels.claim("observer", limit=10)
+        assert len(delivered) == labels.metrics()["enqueued_total"] == 1
+        assert delivered[0].job.post_cid == "cid-1" and delivered[0].job.pipeline_started_at == 0.0
+        assert delivered[0].job.label_value == "cw" and delivered[0].job.detector_version == "scheduled-config-v1"
 
 
 def test_worker_rejects_schedules_before_creating_queues(tmp_path: Path) -> None:

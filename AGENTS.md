@@ -246,6 +246,16 @@ and file-backed logs, and verifies cleanup after failures. These subprocess
 checks skip on Windows; run them on POSIX for evidence. A native Windows
 subprocess harness must own its descendants with a Job Object.
 
+The scheduled restart check in `tests/test_runtime_paths.py` uses
+`tests/scheduled_runtime_fixture.py` only inside `owned_process()`. The fixture
+wraps the existing coordinator/worker entry points, reads a temporary clock
+file in each child, and can hold a selected synthetic post before calling the
+real classifier. It never substitutes a classification result. Monotonic
+readiness and cleanup deadlines stay real; schedule boundaries advance through
+the clock file after all first-run descendants stop. Queues, rules, probes,
+logs, and supervision state stay under the test's temporary directory.
+This is a test fixture, not an alternative production startup command.
+
 On POSIX, `python tests/jetstream_smoke.py --commit <source-commit> --timeout 60`
 runs a temporary two-shard, dry-run public Jetstream check. It limits intake to
 100 messages, owns subprocess cleanup, and prints aggregate evidence only. A
