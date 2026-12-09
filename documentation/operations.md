@@ -271,8 +271,11 @@ discarded events at roughly half-second intervals while events arrive, and
 flushes on clean shutdown or reconnect. An accepted post and its cursor are
 still committed together immediately. A crash can replay discarded events
 since the last checkpoint, and stream event totals can temporarily lag.
-This filter also applies to replay. Jetstream's legacy subscription does not
-provide the author filter required here, so the reader filters locally.
+This filter also applies to replay. The reader filters locally: it does not
+send Jetstream's `wantedDids` parameter, which the
+[Jetstream (legacy) documentation](https://github.com/bluesky-social/jetstream-legacy#consuming-jetstream)
+describes for `/subscribe` with up to 10,000 DIDs. Jetstream therefore still
+sends the reader the public post stream.
 
 ### Failure handling
 
