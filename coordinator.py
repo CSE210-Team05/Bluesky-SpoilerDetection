@@ -26,6 +26,7 @@ from Bluesky_interface.post_fetcher_interface import (
 )
 from label_publisher.errors import PUBLISHER_HALT_EXIT_CODES
 from label_publisher.ozone_client import LiveLabelerSettings, credentials_from_environment
+from spoiler_interface.rules import load_rules
 from spoiler_interface.spoiler_interface import (
     LabelQueue,
     ShardedLabelQueue,
@@ -117,8 +118,7 @@ def live_publisher_policy(config: dict[str, Any]) -> LivePublisherPolicy | None:
             "publishers.retry_base_seconds must be positive and not exceed retry_max_seconds"
         )
     tag_config = config["detectors"].get("tag_config", "config/spoiler_tags.json")
-    with Path(_path_argument(tag_config)).open(encoding="utf-8") as source:
-        label_value = str(json.load(source).get("label_value", "spoiler"))
+    label_value = load_rules(_path_argument(tag_config)).label_value
     if not _LABEL_VALUE_PATTERN.match(label_value) or len(label_value.encode()) > 128:
         raise ValueError(
             f"label value {label_value!r} must match ^[a-z-]+$ and be at most 128 bytes"
@@ -221,6 +221,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "databases.label_shards cannot exceed publishers.workers; every shard "
             "requires at least one publisher"
         )
+    tag_config = config["detectors"].get("tag_config", "config/spoiler_tags.json")
+    load_rules(_path_argument(tag_config))
     live_publisher_policy(config)
     normalize_author_dids(config["reader"].get("author_dids"))
     _allow_public_labeling(config)
@@ -742,11 +744,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    config = load_config(args.config)
     try:
+        config = load_config(args.config)
         validate_labeling_scope(config, args.input)
         validate_live_environment(config)
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         print(f"[coordinator] {error}", file=sys.stderr, flush=True)
         return 2
     databases = config["databases"]

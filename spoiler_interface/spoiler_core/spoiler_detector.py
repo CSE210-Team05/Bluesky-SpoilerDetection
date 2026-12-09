@@ -18,6 +18,7 @@ import time
 from typing import Iterable
 
 from Bluesky_interface.post_fetcher_interface import PostQueue
+from spoiler_interface.rules import load_rules
 from spoiler_interface.spoiler_interface import (
     PostIdentifier,
     ShardedLabelQueue,
@@ -55,14 +56,11 @@ class KeywordSpoilerDetector:
 
 
 def load_detector(path: str | Path) -> KeywordSpoilerDetector:
-    with Path(path).open(encoding="utf-8") as source:
-        config = json.load(source)
-    if not isinstance(config, dict) or not isinstance(config.get("tags"), list):
-        raise ValueError("detector config must contain a tags array")
+    rules = load_rules(path)
     return KeywordSpoilerDetector(
-        [str(tag) for tag in config["tags"]],
-        label_value=str(config.get("label_value", "spoiler")),
-        version=str(config.get("version", "keyword-v1")),
+        rules.tags,
+        label_value=rules.label_value,
+        version=rules.version,
     )
 
 
@@ -110,10 +108,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args(argv)
 
+    detector = load_detector(args.config)
     post_queue = PostQueue(args.post_database)
     label_databases = args.label_database or [Path("data/labels.sqlite3")]
     label_queue = ShardedLabelQueue(label_databases)
-    detector = load_detector(args.config)
     stop_requested = False
 
     def request_stop(_signum: int, _frame: object) -> None:

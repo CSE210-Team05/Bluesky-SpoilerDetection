@@ -42,6 +42,8 @@ Component ownership is strict:
   post queue schemas, and post queue sharding.
 - `spoiler_interface/` owns detector handoff, label queue schemas, label queue
   sharding, durable positive-result persistence, and recent spoiler history.
+- `spoiler_interface/rules.py` owns the public tag-file parser and immutable
+  normalized rules shared by the coordinator and detector workers.
 - `spoiler_interface/spoiler_core/spoiler_detector.py` owns pure classification
   and the thin detector worker loop.
 - `label_publisher/` owns label publication and publisher acknowledgements.
@@ -137,12 +139,16 @@ and record the normalized detector configuration with the results. Dashboard
 configuration-file values do not confirm a worker's loaded rules.
 
 `DESIGN.md` is the source of truth for the incremental scheduled detection
-implementation. The planned optional `scheduled_rules` tag-file contract is
+implementation. The optional `scheduled_rules` tag-file contract is
 documented in `documentation/operations.md`: each rule has exactly `tags`,
 `starts_at`, and `ends_at`, with non-empty normalized keyword strings and
 whole-second RFC 3339 times that normalize within UTC years 0001–9999.
-The current detector does not yet validate or evaluate schedules. Keep the
-default tag file unchanged while implementing this plan.
+`load_rules(path)` normalizes boundaries to integer UTC Unix seconds and names
+the rule index and field in validation errors. The coordinator resolves
+`detectors.tag_config` from the repository root and validates through this
+parser before queue rectification or child startup, including dry-run mode.
+Detector workers validate before opening queues. Window evaluation is still
+pending; keep the default tag file unchanged while implementing this plan.
 
 The planned evaluation-time policy uses the first stored `PostJob.received_at`
 for live and replayed posts. Fresh replay jobs use replay intake time; events

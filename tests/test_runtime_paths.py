@@ -562,6 +562,101 @@ def test_config_validation_requires_json_object(tmp_path: Path) -> None:
         coordinator.load_config(path)
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("relative_path", [True, False])
+def test_invalid_schedules_stop_coordinator_before_queues_or_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    dry_run: bool, relative_path: bool,
+) -> None:
+    monkeypatch.setattr(coordinator, "PROJECT_ROOT", tmp_path)
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({
+        "tags": ["spoiler"],
+        "scheduled_rules": [{
+            "tags": ["finale"], "starts_at": "1970-01-01T00:00:00",
+            "ends_at": "1970-01-01T00:00:01Z",
+        }],
+    }), encoding="utf-8")
+    config = _pipeline_config(tmp_path)
+    config["detectors"].update(workers=1, tag_config="tags.json" if relative_path else str(tags))
+    config["publishers"].update(workers=1, dry_run=dry_run, live={
+        "pds_url": "https://pds.example.test", "labeler_did": "did:plc:ozonelabeler",
+    })
+    settings = tmp_path / "settings"
+    settings.mkdir()
+    path = settings / "pipeline.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("invalid schedules reached queue rectification or child startup")
+
+    monkeypatch.setattr(coordinator, "rectify_post_shards", forbidden)
+    monkeypatch.setattr(coordinator, "rectify_label_shards", forbidden)
+    monkeypatch.setattr(coordinator.Coordinator, "__init__", forbidden)
+    with pytest.raises(ValueError, match=r"scheduled_rules\[0\]\.starts_at"):
+        coordinator.load_config(path)
+    assert coordinator.main(["--config", str(path)]) == 2
+    assert "scheduled_rules[0].starts_at" in capsys.readouterr().err
+    assert not (tmp_path / "posts.sqlite3").exists()
+    assert not (tmp_path / "labels.sqlite3").exists()
+
+
+def test_missing_default_tag_file_stops_coordinator_before_rectification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(coordinator, "PROJECT_ROOT", tmp_path)
+    path = tmp_path / "pipeline.json"
+    path.write_text(json.dumps(_pipeline_config(tmp_path)), encoding="utf-8")
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("missing default tag file reached queue rectification")
+
+    monkeypatch.setattr(coordinator, "rectify_post_shards", forbidden)
+    assert coordinator.main(["--config", str(path)]) == 2
+    assert "spoiler_tags.json" in capsys.readouterr().err
+
+
+def test_saved_schedules_validate_in_coordinator_and_worker_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(coordinator, "PROJECT_ROOT", tmp_path)
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({
+        "tags": [" spoiler "], "label_value": "cw", "version": "scheduled-config-v1",
+        "scheduled_rules": [{
+            "tags": ["finale"], "starts_at": "1970-01-01T00:00:00Z",
+            "ends_at": "1970-01-01T00:00:01Z",
+        }],
+    }), encoding="utf-8")
+    config = _pipeline_config(tmp_path)
+    config["detectors"].update(tag_config="tags.json")
+    path = tmp_path / "pipeline.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    assert coordinator.load_config(path) == config
+    detector = spoiler_detector.load_detector(tags)
+    assert (detector.tags, detector.label_value, detector.version) == (
+        ("spoiler",), "cw", "scheduled-config-v1",
+    )
+    assert spoiler_detector.main([
+        "--config", str(tags), "--post-database", str(tmp_path / "posts.sqlite3"),
+        "--label-database", str(tmp_path / "labels.sqlite3"), "--once",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["claimed"] == 0
+
+
+def test_worker_rejects_schedules_before_creating_queues(tmp_path: Path) -> None:
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({"tags": [], "scheduled_rules": [{"tags": ["finale"]}]}),
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match=r"scheduled_rules\[0\]\.ends_at is required"):
+        spoiler_detector.main([
+            "--config", str(tags), "--post-database", str(tmp_path / "posts.sqlite3"),
+            "--label-database", str(tmp_path / "labels.sqlite3"), "--once",
+        ])
+    assert not (tmp_path / "posts.sqlite3").exists()
+    assert not (tmp_path / "labels.sqlite3").exists()
+
+
 def test_component_specs_cover_disabled_and_legacy_endpoint_branches(tmp_path: Path) -> None:
     config = _pipeline_config(tmp_path)
     config["detectors"]["workers"] = 1

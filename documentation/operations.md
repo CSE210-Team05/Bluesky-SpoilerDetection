@@ -79,17 +79,19 @@ file on each snapshot refresh, normally about every 0.5 seconds, and the browser
 polls once per second. A failed refresh retains the last good snapshot. Thus
 the dashboard values cannot confirm the rules already loaded by a worker.
 
-### Scheduled rule configuration (planned)
+### Scheduled rule configuration
 
-The scheduled detection feature is being implemented incrementally. This
-section defines its configuration contract; the current detector does not yet
-validate or evaluate `scheduled_rules`.
+The coordinator and detector workers validate tag files through the public
+`spoiler_interface.rules.load_rules()` parser. Invalid schedules are rejected
+before queues are prepared, including dry-run starts. Valid schedules are
+parsed, but the current detector still classifies only the top-level tags;
+window evaluation will follow in later implementation steps.
 
-The tag-file format will accept an optional `scheduled_rules` array. Omitting
+The tag-file format accepts an optional `scheduled_rules` array. Omitting
 it or using an empty array means no scheduled rules. The existing top-level
 `tags`, `label_value`, and `version` keep their current behavior and defaults.
 Top-level tags remain unscheduled, and every positive result uses the file's
-`label_value`, including matches from scheduled rules.
+`label_value`. Scheduled matches will also use that same label value.
 
 Each scheduled rule must contain exactly these three fields; missing or unknown
 fields are invalid:
@@ -104,11 +106,14 @@ Timestamps use whole-second RFC 3339: `YYYY-MM-DDTHH:MM:SS` followed by `Z`
 or a numeric offset `±HH:MM`, such as `-08:00`. Use an uppercase `T` separator
 and uppercase `Z` for UTC. Missing timezone information, fractional seconds,
 leap seconds, and invalid dates or offsets are rejected. Normalize both times
-to UTC; the resulting dates must be within UTC years 0001–9999.
+to UTC; the resulting dates must be within UTC years 0001–9999. The parser
+stores boundaries as integer UTC Unix seconds, preserving distinct
+whole-second boundaries throughout this range. Validation errors name the rule
+index and offending field, such as `scheduled_rules[0].starts_at`.
 
-For example, a custom tag file can define these rules once scheduled detection
-is supported. The repository's default `config/spoiler_tags.json` stays as
-shown above.
+For example, a custom tag file can define these rules. Their planned eligibility
+policy is described below. The repository's default `config/spoiler_tags.json`
+stays as shown above.
 
 ```json
 {
