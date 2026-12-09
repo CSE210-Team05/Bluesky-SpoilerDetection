@@ -178,7 +178,7 @@ compatible.
    posts automatically reflect window transitions without restarting workers.
    No timer process, polling service, or file watcher is needed.
 
-### 6. Add Controlled-Time Tests
+### 6. Add Controlled-Time Tests — DONE
 
 1. Add `tests/test_scheduled_rules.py`. Test omitted and empty schedules,
    normalization, equivalent UTC offsets, `Z`, invalid types, missing fields,
