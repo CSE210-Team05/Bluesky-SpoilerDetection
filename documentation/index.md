@@ -9,28 +9,32 @@ The documentation covers the supported operational path and the checks that
 protect it:
 
 - [Subscribe to spoiler protection](subscription.md) explains how to use the labeler.
-- [Pipeline](pipeline.md) describes component boundaries and delivery guarantees.
+- [Architecture](architecture/index.md) describes component boundaries and delivery guarantees.
 - [Operations](operations.md) explains local startup, configuration, and metrics.
 - [Quality gates](quality-gates.md) documents coverage and throughput requirements.
 
-The full design rationale remains in
-[`architecture.md`](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/blob/main/architecture.md),
-and contributor workflow is in
+If a term such as DID, PDS, CID, or labeler is unfamiliar, see the
+[glossary](glossary.md). Dated test records are listed in the
+[evidence index](evidence.md), and unfinished work and unverified items are on
+the [roadmap](roadmap.md).
+
+The design and its rationale are in the [architecture](architecture/index.md)
+section, and contributor workflow is in
 [`CONTRIBUTING.md`](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/blob/main/CONTRIBUTING.md).
 
 ## Data flow
 
-```text
-Bluesky Jetstream
-        |
-        v
- durable post queue -> detector workers -> durable label queue -> publisher workers
-        |                    |                    |                  |
-        `--------------------+--------------------+------------------'
-                                     |
-                              metrics snapshot
-                                     |
-                              local dashboard
+```mermaid
+flowchart TB
+    J[Bluesky Jetstream] --> R[Reader]
+    R --> PQ[(Durable post queue)]
+    PQ --> D[Detector workers]
+    D -->|spoilers only| LQ[(Durable label queue)]
+    LQ --> P[Publisher workers]
+    P --> O[Ozone labeler]
+    PQ -.-> M[Metrics snapshot]
+    LQ -.-> M
+    M -.-> DB[Local dashboard]
 ```
 
 The reader saves accepted posts and advances its cursor in one transaction.
@@ -40,14 +44,12 @@ in dry-run mode an acknowledgement represents a simulation.
 
 ## Ozone and the Azure demo
 
-Start with the [system overview](ozone/ozone-system-overview.md) to understand
+Start with [how labeling works](ozone/ozone-system-overview.md) to understand
 how Jetstream, the Python pipeline, Ozone, and a subscribed client fit together.
 The VM and its labeler are temporary; dated observations do not guarantee
 current availability.
 
-For a quick architectural view, see [Ozone: TL;DR](ozone/ozone-tldr.md),
-[Azure VM: TL;DR](deployment/deployment-azure-vm-tldr.md), and
-[Python pipeline deployment: TL;DR](deployment/deployment-pipeline-tldr.md).
+For the hosting layout, see [Azure deployment](deployment/index.md).
 
 Choose a guide for your task:
 
@@ -61,8 +63,6 @@ Choose a guide for your task:
   procedure and the December 8, 2026 observations.
 - [Review Ozone publication evidence](ozone/ozone-publication-evidence.md):
   controlled retry, restart, and correction experiments.
-- [Run the manual labeling test](deployment/deployment-automatic-labeling-verification.md):
-  a separate coordinator with matching and nonmatching posts from one author.
 
 The live tests create public posts and real labels. The public documentation
 site is separate from the loopback-only operational dashboard.

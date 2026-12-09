@@ -1,7 +1,7 @@
 # Azure pipeline service
 
 This runbook runs the pipeline separately from the existing Ozone and PostgreSQL
-containers. It is a temporary demo on the team's Ubuntu VM, not a backup or a
+containers; [Azure deployment](index.md) shows how the two fit on the VM. It is a temporary demo on the team's Ubuntu VM, not a backup or a
 production deployment. The VM owner must monitor credits, disk space, and access.
 Only deploy commits the team has selected. The examples use a Linux operator
 with approved SSH and sudo access. Teammates can follow the
@@ -29,8 +29,33 @@ understand a database migrated by newer code: check schema compatibility before
 rolling back. The service runs under a dedicated Linux account; the SSH
 `azureuser` is the operator, not the pipeline process.
 
-The release steps below prepare code first, then stop the old service, switch
-the link, and start the selected release. The first-time setup commands create
+```mermaid
+flowchart TB
+    Commit["Selected Git commit"] -->|unpack and install dependencies| Release["Release directory with Python environment"]
+    Current["current: symbolic link"] -->|points to| Release
+    Systemd["systemd service"] -->|starts coordinator through current| Current
+    Credentials["Protected live credentials"] --> Systemd
+    Systemd --> Coordinator["Coordinator"]
+    Config["Pipeline configuration"] --> Coordinator
+    Coordinator --> State["Persistent SQLite queues and status"]
+```
+
+A release moves through these steps:
+
+```mermaid
+flowchart TB
+    Select["Select and review commit"] --> Prepare["Prepare release and install dependencies"]
+    Prepare --> Stop["Stop old coordinator and workers"]
+    Stop --> Switch["Point current to new release"]
+    Switch --> Start["Start service"]
+    Start --> Check["Check service, logs, and dashboard"]
+```
+
+Preparing a release does not activate it, so a failed preparation leaves the
+running release untouched. The old coordinator and its children must stop
+before the switch, because two coordinators must never share the same queues.
+
+The first-time setup commands below create
 accounts and paths; do not repeat them blindly on an existing deployment.
 Nothing in this guide should be interpreted as evidence that a given release is
 currently running. The observations later on this page are dated.
@@ -170,7 +195,7 @@ and provide the `publishers.live` block and credentials described in
 [Operations](../operations.md#live-label-publishing). Verify both allowlists and
 the labeler destination before starting. Never choose unrestricted mode.
 Use fresh test posts, verify the real label and subscriber behavior using the
-[automatic-labeling procedure](deployment-automatic-labeling-verification.md), and record
+[controlled live pipeline test](deployment-live-test.md), and record
 observed evidence. A simulated acknowledgement is not a live label.
 
 After a planned VM reboot, verify both containers, Caddy, and this service are
