@@ -136,6 +136,14 @@ configuration, then restart it. Keep that file unchanged during verification
 and record the normalized detector configuration with the results. Dashboard
 configuration-file values do not confirm a worker's loaded rules.
 
+`DESIGN.md` is the source of truth for the incremental scheduled detection
+implementation. The planned optional `scheduled_rules` tag-file contract is
+documented in `documentation/operations.md`: each rule has exactly `tags`,
+`starts_at`, and `ends_at`, with non-empty normalized keyword strings and
+whole-second RFC 3339 times that normalize within UTC years 0001–9999.
+The current detector does not yet validate or evaluate schedules. Keep the
+default tag file unchanged while implementing this plan.
+
 Keep these metrics distinct:
 
 - **Ingestion rate**: posts accepted from Jetstream per second.
