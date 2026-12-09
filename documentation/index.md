@@ -18,9 +18,8 @@ If a term such as DID, PDS, CID, or labeler is unfamiliar, see the
 [evidence index](evidence.md), and unfinished work and unverified items are on
 the [roadmap](roadmap.md).
 
-The full design rationale remains in
-[`architecture.md`](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/blob/main/architecture.md),
-and contributor workflow is in
+The design and its rationale are in the [architecture](architecture/index.md)
+section, and contributor workflow is in
 [`CONTRIBUTING.md`](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/blob/main/CONTRIBUTING.md).
 
 ## Data flow

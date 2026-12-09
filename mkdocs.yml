@@ -14,6 +14,14 @@ nav:
       - Overview: index.md
       - Glossary: glossary.md
   - Architecture:
+      - Overview: architecture/index.md
+      - Components and processes: architecture/components.md
+      - Delivery guarantees: architecture/delivery.md
+      - Sharding and storage: architecture/storage.md
+      - Detection rules: architecture/detection.md
+      - Failure handling: architecture/failure-handling.md
+      - Metrics and dashboard: architecture/observability.md
+      - Decisions and open questions: architecture/decisions.md
       - Pipeline: pipeline.md
   - Deployment (Azure):
       - Azure deployment: deployment/index.md

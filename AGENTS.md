@@ -10,7 +10,7 @@ operational assumptions change.
 Before making changes, read the files relevant to the task:
 
 - `README.md` for setup and the supported runtime path.
-- `architecture.md` for component boundaries and delivery guarantees.
+- `documentation/architecture/` for component boundaries and delivery guarantees.
 - `CONTRIBUTING.md` for commit, pull-request, and validation requirements.
 - `documentation/operations.md` for runtime and dashboard semantics.
 - `documentation/quality-gates.md` for coverage and performance requirements.
