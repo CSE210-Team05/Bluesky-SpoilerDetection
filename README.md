@@ -114,9 +114,9 @@ Queue sharding is controlled beside the database paths:
 ```json
 "databases": {
   "posts": "data/posts.sqlite3",
-  "post_shards": 4,
+  "post_shards": 8,
   "labels": "data/labels.sqlite3",
-  "label_shards": 4
+  "label_shards": 8
 }
 ```
 
