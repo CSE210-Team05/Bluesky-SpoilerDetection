@@ -606,10 +606,13 @@ def test_bounded_scheduled_coordinator_restart_keeps_unfinished_intake_context(t
         assert first.wait(timeout=10) == 0
     assert not group_is_running(first.pid)
     post_metrics, label_metrics = state(15)
-    assert post_metrics["acknowledged_total"] == 1 and post_metrics["available"] == 1
+    assert post_metrics["acknowledged_total"] == 1 and post_metrics["leased"] == 1
+    assert post_metrics["available"] == post_metrics["dead"] == 0
     assert label_metrics["enqueued_total"] == 0
     # Cross the schedule end and the stopped worker's lease expiry deterministically.
     clock.write_text("100", encoding="utf-8")
+    post_metrics, _ = state(100)
+    assert post_metrics["available"] == 1 and post_metrics["leased"] == 0
     with owned_process(
         [sys.executable, launcher, "--clock-file", str(clock), "--probe-file", str(second_probe),
          "--", *production_args], cwd=coordinator.PROJECT_ROOT, output=tmp_path / "second.log",
