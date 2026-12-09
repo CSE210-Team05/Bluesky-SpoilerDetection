@@ -147,21 +147,26 @@ whole-second RFC 3339 times that normalize within UTC years 0001–9999.
 the rule index and field in validation errors. The coordinator resolves
 `detectors.tag_config` from the repository root and validates through this
 parser before queue rectification or child startup, including dry-run mode.
-Detector workers validate before opening queues. Window evaluation is still
-pending; keep the default tag file unchanged while implementing this plan.
+Detector workers validate before opening queues. Unscheduled tags are always
+eligible; scheduled tags are eligible when `starts_at <= evaluation_time <
+ends_at`. Workers compile patterns once and evaluate windows for each item, so
+transitions apply automatically without a restart. Keep the default tag file
+unchanged while implementing this plan.
 
 `SpoilerItem` carries `evaluation_time: float | None = None`. The worker adapter
 copies it from the claimed post's stored `received_at`, and `isSpoiler()`
 forwards that value to `detector.detect(..., evaluation_time=...)`. Preserve
 two-argument `SpoilerItem(id, text)` construction for unscheduled inputs.
-Unscheduled matching accepts the optional keyword argument without using it;
-scheduled timestamp validation and window matching remain the next step.
+Unscheduled-only matching accepts the optional keyword argument without using
+it. Detectors with schedules require a finite integer or float timestamp and
+reject missing times, booleans, non-numeric values, and non-finite floats.
+Classification never substitutes the current clock.
 
-The planned evaluation-time policy uses the first stored `PostJob.received_at`
+The evaluation-time policy uses the first stored `PostJob.received_at`
 for live and replayed posts. Fresh replay jobs use replay intake time; events
 at or below the saved stream cursor create no new work. Queue residence,
 duplicate insertion, retries, expired leases, restarts, and shard rectification
-must preserve that timestamp. Workers will load saved rules once and evaluate
+must preserve that timestamp. Workers load saved rules once and evaluate
 windows per item. Keep rules unchanged while draining reproducible work; file
 edits still require a restart. Reuse the existing post timestamp persistence
 without a database migration.

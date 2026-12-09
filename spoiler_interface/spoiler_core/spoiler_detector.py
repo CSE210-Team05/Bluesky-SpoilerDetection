@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import re
 import signal
@@ -18,7 +19,7 @@ import time
 from typing import Iterable
 
 from Bluesky_interface.post_fetcher_interface import PostQueue
-from spoiler_interface.rules import load_rules
+from spoiler_interface.rules import ScheduledRule, load_rules
 from spoiler_interface.spoiler_interface import (
     PostIdentifier,
     ShardedLabelQueue,
@@ -40,19 +41,39 @@ class KeywordSpoilerDetector:
         *,
         label_value: str = "spoiler",
         version: str = "keyword-v1",
+        scheduled_rules: Iterable[ScheduledRule] = (),
     ):
         cleaned = tuple(dict.fromkeys(tag.strip() for tag in tags if tag.strip()))
         self.tags = cleaned
         self.label_value = label_value
         self.version = version
-        self._patterns = tuple(
-            (tag, re.compile(rf"(?<!\w){re.escape(tag)}(?!\w)", re.IGNORECASE))
-            for tag in cleaned
+        self.scheduled_rules = tuple(scheduled_rules)
+        all_tags = dict.fromkeys([
+            *cleaned, *(tag for rule in self.scheduled_rules for tag in rule.tags),
+        ])
+        patterns = {
+            tag: re.compile(rf"(?<!\w){re.escape(tag)}(?!\w)", re.IGNORECASE)
+            for tag in all_tags
+        }
+        self._patterns = tuple((tag, patterns[tag]) for tag in cleaned)
+        self._scheduled_patterns = tuple(
+            (rule, tuple((tag, patterns[tag]) for tag in rule.tags))
+            for rule in self.scheduled_rules
         )
 
     def detect(self, text: str, *, evaluation_time: float | None = None) -> DetectionResult:
-        """Match unscheduled keywords, accepting context for future scheduling."""
-        matches = tuple(tag for tag, pattern in self._patterns if pattern.search(text))
+        """Match keywords eligible at the supplied intake time, without a clock."""
+        if self.scheduled_rules and (
+            isinstance(evaluation_time, bool)
+            or not isinstance(evaluation_time, (int, float))
+            or (isinstance(evaluation_time, float) and not math.isfinite(evaluation_time))
+        ):
+            raise ValueError("evaluation_time must be a finite numeric timestamp when scheduled rules exist")
+        matched = [tag for tag, pattern in self._patterns if pattern.search(text)]
+        for rule, patterns in self._scheduled_patterns:
+            if rule.starts_at <= evaluation_time < rule.ends_at:
+                matched.extend(tag for tag, pattern in patterns if pattern.search(text))
+        matches = tuple(dict.fromkeys(matched))
         return DetectionResult(bool(matches), matches)
 
 
@@ -62,6 +83,7 @@ def load_detector(path: str | Path) -> KeywordSpoilerDetector:
         rules.tags,
         label_value=rules.label_value,
         version=rules.version,
+        scheduled_rules=rules.scheduled_rules,
     )
 
 
