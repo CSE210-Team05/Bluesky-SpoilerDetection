@@ -131,6 +131,26 @@ jobs:
           PERFORMANCE_RESULTS_DIR: performance-results
         run: python -m pytest tests/performance -m performance -rA
 
+      - name: Collect supplementary scheduled throughput
+        id: scheduled-throughput
+        continue-on-error: true
+        run: >-
+          python -m benchmarks.scheduled_throughput
+          --source-commit "$GITHUB_SHA"
+          --output-directory performance-results
+
+      - name: Report supplementary measurement failure
+        if: ${{ !cancelled() && steps.scheduled-throughput.outcome == 'failure' }}
+        run: echo 'Supplementary scheduled throughput failed; inspect its log. The baseline gate is unchanged.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Add scheduled measurement to job summary
+        if: ${{ !cancelled() && hashFiles('performance-results/scheduled_pipeline.json') != '' }}
+        run: |
+          echo '### Supplementary scheduled throughput (non-gating)' >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat performance-results/scheduled_pipeline.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Add throughput result to job summary
         if: ${{ !cancelled() && hashFiles('performance-results/pipeline.json') != '' }}
         run: |

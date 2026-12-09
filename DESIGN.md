@@ -9,8 +9,9 @@ must apply scheduled transitions automatically, and schedules must survive
 coordinator and worker restarts.
 
 This document records the goal and requirements for the feature. Scheduled
-classification and the controlled-time test matrix are implemented; the final
-documentation audit and evidence remain for subsequent steps.
+classification, the controlled-time test matrix, and the documentation audit
+are implemented. Step 8 records final validation and supplementary performance
+evidence in `documentation/scheduled-rules-evidence.md`.
 
 ## Current Behavior
 

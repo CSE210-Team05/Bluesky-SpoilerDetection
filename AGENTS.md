@@ -203,6 +203,16 @@ the threshold merely to make a noisy run pass; inspect the uploaded JSON and
 profile, then rerun once only when the code path is unchanged and runner noise
 is supported by evidence.
 
+`benchmarks.scheduled_throughput` collects supplementary evidence using the
+same public durable benchmark with a real scheduled detector and fixed intake
+time. Default benchmark inputs remain unchanged. The CLI records normalized
+rules, source commit, runtime, completion counters, JSON, and profile output;
+its threshold comparison is informational. CI runs it after the baseline on
+the same runner and uploads both in `pipeline-performance`. Supplementary
+errors appear in the job summary; they do not alter the Required quality gate.
+Record failed or absent measurements as unverified, never as successful runs.
+Use temporary queues and keep `config/performance.json` unchanged.
+
 ## Health and Dashboard Semantics
 
 - Source lag comes from Jetstream event timestamps, not queue depth.
