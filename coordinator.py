@@ -753,14 +753,6 @@ def queue_locks(paths: Sequence[Path]):
                 raise RuntimeError(f"queue lock is already held: {lock_path}") from error
         yield
 
-    try:
-        config = load_config(args.config)
-        validate_labeling_scope(config, args.input)
-        validate_live_environment(config)
-    except (OSError, ValueError) as error:
-        print(f"[coordinator] {error}", file=sys.stderr, flush=True)
-        return 2
-
 def _run_pipeline(config: dict[str, Any], args: argparse.Namespace) -> int:
     databases = config["databases"]
     post_database_base = Path(_path_argument(databases["posts"]))
@@ -823,7 +815,7 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(args.config)
         validate_labeling_scope(config, args.input)
         validate_live_environment(config)
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         print(f"[coordinator] {error}", file=sys.stderr, flush=True)
         return 2
     databases = config["databases"]
