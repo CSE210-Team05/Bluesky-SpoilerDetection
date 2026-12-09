@@ -16,7 +16,7 @@ from typing import Iterator, Sequence
 from uuid import uuid4
 import weakref
 
-from Bluesky_interface.post_fetcher_interface import ClaimedPost, PostQueue
+from Bluesky_interface.post_fetcher_interface import ClaimedPost, PostQueue, PostQueueBusy
 
 
 def load_keyword_detector(path: str | Path):
@@ -1362,7 +1362,19 @@ class SpoilerWorkerInterface:
             assert isinstance(queued, _Completion)
             outcome = "failed"
             try:
-                outcome = self._persist(queued)
+                for attempt in range(2):
+                    try:
+                        outcome = self._persist(queued)
+                        break
+                    except PostQueueBusy:
+                        if attempt == 1:
+                            raise
+                        time.sleep(0.1)
+            except PostQueueBusy as error:
+                # Leave the leased post for redelivery rather than spending a
+                # classification retry on an unavailable database lock.
+                with self._lock:
+                    self._background_errors.append(error)
             except Exception as error:
                 try:
                     self._retry(queued, f"{type(error).__name__}: {error}")

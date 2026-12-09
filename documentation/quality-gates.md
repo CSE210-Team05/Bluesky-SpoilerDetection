@@ -84,6 +84,27 @@ are reported in the job summary and do not change the Required quality gate.
 Do not treat a failed or missing supplementary measurement as verified evidence.
 See [scheduled rule evidence](scheduled-rules-evidence.md) for recorded results.
 
+## Concurrent contention diagnostic
+
+The versioned throughput gate executes pipeline stages sequentially and does
+not establish capacity with a live reader and detector competing for one
+SQLite writer. Run this separate diagnostic to exercise concurrent reader,
+detector, and controlled-publisher processes using synthetic posts and new
+local temporary databases:
+
+```shell
+python -m benchmarks.concurrent_sqlite --seconds 60 --rate 40 --sample-rate 10
+```
+
+`--rate` is the offered synthetic stream rate; `--sample-rate` limits posts
+accepted by the reader. Omit `--sample-rate` to test uncapped intake.
+It reports accepted and completed counts, peak sampled post queue depth and
+age, lock conflicts, worker errors, and whether both queues drained. The
+publisher skips the synthetic authors; no public labels are sent. This workload
+is not the versioned throughput gate or an accuracy test. Run it on representative
+hardware before a live canary, and do not infer sustainable full-feed capacity
+from a short run. It removes its own temporary data when finished.
+
 ## Render documentation
 
 Documentation source is stored under `documentation/`. CI runs MkDocs in strict

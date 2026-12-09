@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -28,6 +29,25 @@ def jetstream_subscription_url(endpoint: str) -> str:
     """Build the post-only Jetstream URL for an independent observer."""
     from Bluesky_interface.post_fetcher_core.post_fetcher import build_jetstream_url
     return build_jetstream_url(endpoint)
+
+
+class PostQueueBusy(sqlite3.OperationalError):
+    """A post-queue transaction could not acquire SQLite's writer lock."""
+
+
+def normalize_max_posts_per_second(value: Any) -> float | None:
+    """Validate the optional live-ingestion sample rate."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("reader.max_posts_per_second must be a finite positive number")
+    try:
+        rate = float(value)
+    except OverflowError as error:
+        raise ValueError("reader.max_posts_per_second must be a finite positive number") from error
+    if not math.isfinite(rate) or rate <= 0:
+        raise ValueError("reader.max_posts_per_second must be a finite positive number")
+    return rate
 
 
 def normalize_author_dids(raw: Any) -> frozenset[str] | None:
@@ -256,7 +276,13 @@ class PostQueue:
 
     @staticmethod
     def _begin(connection: sqlite3.Connection) -> None:
-        connection.execute("BEGIN IMMEDIATE")
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", 0)
+            if code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise PostQueueBusy("post queue is temporarily busy") from error
+            raise
 
     @classmethod
     def _increment_metric(
@@ -428,12 +454,12 @@ class PostQueue:
     ) -> list[ClaimedPost]:
         if limit < 1:
             raise ValueError("limit must be positive")
-        timestamp = time.time() if now is None else now
-        lease_until = timestamp + lease_seconds
         claim_started = time.perf_counter()
 
         with self._connect() as connection:
             self._begin(connection)
+            timestamp = time.time() if now is None else now
+            lease_until = timestamp + lease_seconds
             try:
                 rows = connection.execute(
                     """
@@ -509,9 +535,9 @@ class PostQueue:
     ) -> bool:
         if outcome not in {"positive", "negative"}:
             raise ValueError("outcome must be 'positive' or 'negative'")
-        timestamp = time.time() if now is None else now
         with self._connect() as connection:
             self._begin(connection)
+            timestamp = time.time() if now is None else now
             try:
                 row = connection.execute(
                     """
@@ -563,9 +589,9 @@ class PostQueue:
         max_attempts: int = 5,
         now: float | None = None,
     ) -> bool:
-        timestamp = time.time() if now is None else now
         with self._connect() as connection:
             self._begin(connection)
+            timestamp = time.time() if now is None else now
             try:
                 row = connection.execute(
                     """

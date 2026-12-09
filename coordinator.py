@@ -28,6 +28,7 @@ from Bluesky_interface.post_fetcher_interface import (
     ShardedPostQueue,
     configured_post_shard_paths,
     normalize_author_dids,
+    normalize_max_posts_per_second,
     rectify_post_shards,
 )
 from label_publisher.errors import PUBLISHER_HALT_EXIT_CODES
@@ -166,7 +167,9 @@ def validate_labeling_scope(
     input_override: str | Path | None = None,
 ) -> None:
     """Validate publication scope independently of the input source."""
-    del input_override
+    rate = normalize_max_posts_per_second(config["reader"].get("max_posts_per_second"))
+    if rate is not None and not reader_reads_live_stream(config, input_override):
+        raise ValueError("reader.max_posts_per_second requires live Jetstream input")
     normalize_author_dids(config["reader"].get("author_dids"))
     publishing_scope(config["publishers"])
 
@@ -225,6 +228,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
     load_rules(_path_argument(tag_config))
     live_publisher_policy(config)
     normalize_author_dids(config["reader"].get("author_dids"))
+    normalize_max_posts_per_second(config["reader"].get("max_posts_per_second"))
     publishing_scope(config["publishers"])
     return config
 
@@ -413,6 +417,9 @@ def build_component_specs(
         for post_database in post_databases:
             command.extend(("--database", post_database))
         configured_input = input_override if input_override is not None else reader.get("input")
+        max_rate = normalize_max_posts_per_second(reader.get("max_posts_per_second"))
+        if max_rate is not None:
+            command.extend(("--max-posts-per-second", str(max_rate)))
         author_dids = normalize_author_dids(reader.get("author_dids"))
         for author_did in sorted(author_dids or ()):
             command.extend(("--author-did", author_did))
