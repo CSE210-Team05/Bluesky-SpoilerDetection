@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import closing
+from dataclasses import replace
 from io import BytesIO
 import json
 import multiprocessing
@@ -50,7 +51,9 @@ from spoiler_interface.spoiler_core.spoiler_detector import (
 from spoiler_interface.spoiler_interface import (
     LabelJob,
     LabelQueue,
+    PostIdentifier,
     ShardedLabelQueue,
+    SpoilerItem,
     SpoilerWorkerInterface,
     rectify_label_shards,
 )
@@ -513,10 +516,11 @@ def test_mixed_classifier_failure_retries_then_preserves_dead_work(
             posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence, now=100)
 
         class BrokenItemDetector(KeywordSpoilerDetector):
-            def detect(self, text: str):
+            def detect(self, text: str, *, evaluation_time: float | None = None):
+                assert evaluation_time == 100.0
                 if text.startswith("broken"):
                     raise RuntimeError("controlled classification failure")
-                return super().detect(text)
+                return super().detect(text, evaluation_time=evaluation_time)
 
         with SpoilerWorkerInterface(
             posts, labels, "mixed-failure", label_value="spoiler", detector_version="recovery-v1",
@@ -852,6 +856,93 @@ def test_detector_function_returns_only_id_and_decision(
     assert identifier.post_uri == job.post_uri
     assert identifier.post_cid == job.post_cid
     assert decision is expected_decision
+    assert item.evaluation_time == job.received_at
+
+
+@pytest.mark.parametrize(("text", "expected"), [("SPOILER!", True), ("ordinary", False)])
+def test_two_argument_spoiler_item_preserves_unscheduled_classification(text: str, expected: bool) -> None:
+    identifier = PostIdentifier("legacy-job", "at://post", "cid")
+    item = SpoilerItem(identifier, text)
+    assert item.evaluation_time is None
+    assert isSpoiler(item, KeywordSpoilerDetector(["spoiler"])) == (identifier, expected)
+
+
+@pytest.mark.parametrize("evaluation_time", [None, 0.0, 100.25, -1.0])
+def test_is_spoiler_forwards_the_exact_evaluation_time(
+    monkeypatch: pytest.MonkeyPatch, evaluation_time: float | None,
+) -> None:
+    identifier = PostIdentifier("timed-job", "at://post", "cid")
+    item = SpoilerItem(identifier, "SPOILER!", evaluation_time=evaluation_time)
+    detector = KeywordSpoilerDetector(["spoiler"])
+    original_detect = detector.detect
+    observed: list[tuple[str, float | None]] = []
+
+    def record_time(text: str, *, evaluation_time: float | None):
+        observed.append((text, evaluation_time))
+        return original_detect(text, evaluation_time=evaluation_time)
+
+    monkeypatch.setattr(detector, "detect", record_time)
+    assert isSpoiler(item, detector) == (identifier, True)
+    assert observed == [(item.text, evaluation_time)]
+
+
+@pytest.mark.parametrize("received_at", [0.0, 100.25])
+def test_worker_items_preserve_intake_time_through_classification_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, received_at: float,
+) -> None:
+    clock = [1_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = replace(post_job(), received_at=received_at)
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence)
+        detector = KeywordSpoilerDetector(["spoiler"])
+        with SpoilerWorkerInterface(
+            posts, labels, "timed-retry", label_value=detector.label_value,
+            detector_version=detector.version, retry_delay_seconds=0,
+        ) as worker:
+            first = worker.get_items()[0]
+            assert first.evaluation_time == received_at
+            worker.submit_error(first.id, RuntimeError("controlled classification failure"))
+            assert worker.flush() == {"positive": 0, "negative": 0, "failed": 1}
+            clock[0] += 100
+            retried = worker.get_items()[0]
+            assert retried == first
+            worker.submit_result(*isSpoiler(retried, detector))
+            assert worker.flush() == {"positive": 1, "negative": 0, "failed": 1}
+        assert posts.metrics()["acknowledged_total"] == 1
+        assert posts.metrics()["retried_total"] == 1
+        published = labels.claim("observer")
+        assert len(published) == labels.metrics()["enqueued_total"] == 1
+        assert published[0].job.pipeline_started_at == received_at
+        assert (published[0].job.post_uri, published[0].job.post_cid) == (job.post_uri, job.post_cid)
+
+
+def test_reclaimed_worker_items_keep_timestamp_and_original_claim_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [1_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = replace(post_job(), received_at=12.5)
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence)
+        with SpoilerWorkerInterface(
+            posts, labels, "same-worker", label_value="spoiler", detector_version="test-v1", lease_seconds=1,
+        ) as old, SpoilerWorkerInterface(
+            posts, labels, "same-worker", label_value="spoiler", detector_version="test-v1",
+        ) as replacement:
+            first = old.get_items()[0]
+            clock[0] += 2
+            reclaimed = replacement.get_items()[0]
+            assert reclaimed == first
+            assert reclaimed.evaluation_time == 12.5
+            old.submit_error(first.id, RuntimeError("expired classification"))
+            assert old.flush()["failed"] == 1
+            assert posts.metrics()["leased"] == 1
+            assert posts.metrics()["retried_total"] == 0
+            replacement.submit_result(*isSpoiler(reclaimed, KeywordSpoilerDetector(["spoiler"])))
+            assert replacement.flush() == {"positive": 1, "negative": 0, "failed": 0}
+        assert posts.metrics()["acknowledged_total"] == 1
+        assert labels.metrics()["enqueued_total"] == 1
 
 
 def test_label_write_does_not_block_classification_worker(

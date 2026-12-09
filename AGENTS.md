@@ -150,6 +150,13 @@ parser before queue rectification or child startup, including dry-run mode.
 Detector workers validate before opening queues. Window evaluation is still
 pending; keep the default tag file unchanged while implementing this plan.
 
+`SpoilerItem` carries `evaluation_time: float | None = None`. The worker adapter
+copies it from the claimed post's stored `received_at`, and `isSpoiler()`
+forwards that value to `detector.detect(..., evaluation_time=...)`. Preserve
+two-argument `SpoilerItem(id, text)` construction for unscheduled inputs.
+Unscheduled matching accepts the optional keyword argument without using it;
+scheduled timestamp validation and window matching remain the next step.
+
 The planned evaluation-time policy uses the first stored `PostJob.received_at`
 for live and replayed posts. Fresh replay jobs use replay intake time; events
 at or below the saved stream cursor create no new work. Queue residence,

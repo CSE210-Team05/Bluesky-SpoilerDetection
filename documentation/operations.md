@@ -139,6 +139,12 @@ accepted replay job uses its replay intake time, regardless of the post's
 `createdAt` or Jetstream `time_us`. The post's `createdAt` remains metadata;
 Jetstream `time_us` retains its cursor and source-lag purposes.
 
+The timestamp handoff is implemented: queued `SpoilerItem` values carry the
+stored `received_at` as `evaluation_time`, and `isSpoiler()` forwards it to the
+detector. Unscheduled inputs retain two-argument construction and may omit the
+time. The current unscheduled detector accepts this optional keyword argument;
+scheduled time validation and window evaluation remain pending.
+
 A rule will be eligible when `starts_at <= evaluation_time < ends_at`, after
 UTC normalization: the start is inclusive and the end is exclusive. Eligibility
 allows ordinary keyword matching; a post still needs a matching keyword to

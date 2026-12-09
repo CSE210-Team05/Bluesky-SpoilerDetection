@@ -50,7 +50,8 @@ class KeywordSpoilerDetector:
             for tag in cleaned
         )
 
-    def detect(self, text: str) -> DetectionResult:
+    def detect(self, text: str, *, evaluation_time: float | None = None) -> DetectionResult:
+        """Match unscheduled keywords, accepting context for future scheduling."""
         matches = tuple(tag for tag, pattern in self._patterns if pattern.search(text))
         return DetectionResult(bool(matches), matches)
 
@@ -69,7 +70,7 @@ def isSpoiler(
     detector: KeywordSpoilerDetector,
 ) -> tuple[PostIdentifier, bool]:
     """Classify one item without knowing anything about queue transactions."""
-    return item.id, detector.detect(item.text).is_spoiler
+    return item.id, detector.detect(item.text, evaluation_time=item.evaluation_time).is_spoiler
 
 
 def process_once(
