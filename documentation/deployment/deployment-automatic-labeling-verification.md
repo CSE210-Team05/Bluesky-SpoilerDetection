@@ -5,14 +5,24 @@ This procedure verifies issue
 end to end: a new post from a controlled test account arrives through **live
 public Jetstream**, is classified by the configured rules, and receives a real
 `spoiler` label from the project's Ozone labeler. A negative control post from
-the same account must receive no label. Record results in the
-[evidence template](automatic-labeling-evidence.md).
+the same account must receive no label during the observation. Record the
+commit, UTC times, counters, label query, subscriber observations, and any
+failures or inconclusive checks.
 
-This run publishes a real label. It is restricted to the controlled account by
-`reader.author_dids`; the coordinator refuses live publishing from live
-Jetstream without that allowlist (see [labeling scope](operations.md#labeling-scope)).
-`config/pipeline.json` is not changed: the live settings exist only in a
-temporary configuration.
+This run creates two public posts and publishes a real label. Its temporary
+configuration sets the same test-author DID in both `reader.author_dids`
+and `publishers.author_dids`, and uses controlled publishing mode. The
+reader filters incoming posts; the publisher independently checks the author
+before publication. Controlled mode requires a publisher allowlist, but the
+coordinator also supports an explicitly configured unrestricted mode. Do not
+use unrestricted mode for this test. See [labeling scope](../operations.md#labeling-scope).
+
+This procedure starts a separate coordinator with fresh temporary databases;
+it does not test the already-running VM service. The
+[deployed pipeline test](deployment-live-test.md) checks that service with an
+unapproved-author negative control. Here the negative comes from the approved
+author and tests that a nonmatching post is not labeled. The repository's
+`config/pipeline.json` is not changed.
 
 ## Before you start
 
@@ -23,7 +33,7 @@ You need:
   repository root on macOS or Linux.
 - The Ozone service URL, labeler DID, and the moderator account's PDS. The
   values tested for issue #5 are in the
-  [operator runbook](ozone-operator-runbook.md#1-check-the-service); confirm
+  [operator runbook](../ozone/ozone-operator-runbook.md#1-check-the-service); confirm
   they are current.
 - An account authorized in Ozone to apply labels, and an **app password** for
   it. You type it into a hidden prompt; it is never written to a file.
@@ -41,12 +51,12 @@ keeps the local dashboard on its configured port, normally `127.0.0.1:8765`.
 ```shell
 git rev-parse HEAD
 git status --short
-git diff --exit-code config/spoiler_tags.json && echo "rules unchanged"
+git diff --exit-code HEAD -- config/spoiler_tags.json && echo "rules unchanged"
 ```
 
 Record the commit. The tag file must stay unchanged from here until cleanup;
 workers load it once at startup (see
-[applying rule changes](operations.md#applying-rule-changes-and-recording-configuration)).
+[applying rule changes](../operations.md#applying-rule-changes-and-recording-configuration)).
 
 ## 2. Prepare a private temporary configuration
 
@@ -157,7 +167,7 @@ appears: with a fresh cursor the reader receives only events after it connects.
 
 If the coordinator exits with a configuration error, a publisher halt (exit 78
 or 79), or a `Label publishing is stopped` banner, stop and follow
-[failure handling](operations.md#failure-handling). Do not retry logins in a loop.
+[failure handling](../operations.md#failure-handling). Do not retry logins in a loop.
 
 ## 4. Create the controlled posts
 
@@ -169,7 +179,11 @@ post's UTC time and `https://bsky.app/profile/.../post/...` link:
 | Positive | `US-02 test <UTC time>: spoiler - the lighthouse keeper was the captain.` | One `spoiler` label |
 | Negative control | `US-02 control <UTC time>: a quiet walk by the harbour.` | No label |
 
-The positive must contain `spoiler` as a standalone word. Avoid `spoilers`,
+For the `spoiler`-only rules on this branch, the positive must contain
+`spoiler` as a standalone word. Confirm the recorded rules before choosing
+both posts: if rules change, verify the positive matches and the negative does
+not. The examples below describe the `spoiler`-only rules.
+ Avoid `spoilers`,
 `spoilered`, and `spoiler_alert`; the current rule does not match them. The
 negative control must not contain `spoiler` at all, including `spoiler-free`,
 which does match. Do not edit either post: an edit creates a new CID, which the
@@ -213,7 +227,8 @@ print(json.dumps({
 PY
 ```
 
-Expect `ingested_total` and `acknowledged_total` of 2 (only the two controlled
+If the author made no other posts after the reader connected, expect
+`ingested_total` and `acknowledged_total` of 2 (only the two controlled
 posts), `enqueued_total` and `published_total` of 1, and no available, leased,
 or dead jobs. A drained queue alone is not proof of publication; the
 `published_total` and the label query below are.
@@ -259,7 +274,7 @@ that show the post and warning, cropped to exclude unrelated accounts.
    SQLite databases; they contain post text.
 3. Delete the temporary folder: `rm -rf "$US02_DIR" && unset US02_DIR`.
 4. Optional: correct the test label in Ozone with the
-   [correction workflow](ozone-operator-runbook.md#6-correct-a-label) once all
+   [correction workflow](../ozone/ozone-operator-runbook.md#6-correct-a-label) once all
    evidence is recorded. Afterwards `label_query.py` reports the positive as
    `fail` (negated), which is expected. Deleting the test posts is also
    optional; afterwards the helper reports them as `error`.
@@ -286,11 +301,13 @@ that show the post and warning, cropped to exclude unrelated accounts.
 - **Author allowlist.** It is applied by the reader after it receives the
   public post stream. Jetstream's legacy `/subscribe` endpoint is not
   documented to filter commit events by author, so no server-side filter is
-  requested (see [labeling scope](operations.md#labeling-scope)).
+  requested (see [labeling scope](../operations.md#labeling-scope)).
 - **Jetstream window.** A fresh `stream_id` starts at the live end of the
   stream. Posts made before the reader connected are not processed.
 - **Label scope.** A label applies to the classified CID. Edited posts are not
   reprocessed, and post updates and deletes are outside the pipeline.
-- **Restart and duplicate delivery** are verified by automated tests and the
-  issue #5 service evidence, not by this live procedure; see the
-  [evidence template](automatic-labeling-evidence.md#criterion-4-retry-restart-and-duplicate-delivery).
+- **Restart and duplicate delivery** are not exercised by this procedure.
+  See the [Ozone publication evidence](../ozone/ozone-publication-evidence.md)
+  for controlled service experiments and `tests/test_automatic_labeling.py`
+  and `tests/test_pipeline.py` for automated checks with temporary databases.
+  Record the commit and results of any tests used as evidence.

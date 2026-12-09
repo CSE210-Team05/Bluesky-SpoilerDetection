@@ -5,11 +5,32 @@ publisher test. It was checked against the deployment on 2026-12-05; its
 address and availability can change. The service and publisher are separate:
 Ozone and the Python pipeline run as separate services on the temporary Azure
 VM in the documented demo; the pipeline can also be run elsewhere. See
-[operations](operations.md) for configuration and retry details and
+[operations](../operations.md) for configuration and retry details and
 [publication evidence](ozone-publication-evidence.md) for the tests performed.
 For automatic labeling from live Jetstream with controlled positive and
 negative posts (issue #19), follow the
-[automatic labeling verification](automatic-labeling-verification.md).
+[automatic labeling verification](../deployment/deployment-automatic-labeling-verification.md).
+
+## Understand the roles and this test
+
+Ozone is the service that issues and manages labels. The **labeler DID**
+identifies the source of a label; an **authorized moderator account** is used
+to submit a labeling action. The publisher authenticates with that moderator
+account's PDS, which forwards the action to the labeler. The moderator's PDS
+may differ from the labeler account's PDS.
+
+These are separate from the **test author**, who owns the post, the
+**subscriber**, who checks the warning, and the VM's **SSH account**, which
+provides host access. One account can serve more than one role in a controlled
+test, but access to one role does not automatically grant another.
+
+The procedure below replays one existing controlled post from a local file.
+It checks the publisher-to-Ozone path and subscriber display, but it does not
+test live Jetstream ingestion. For the running VM's live-stream test and its
+dated results, see [controlled live pipeline test](../deployment/deployment-live-test.md).
+The dry run and the real publication use separate queues: otherwise a
+simulated acknowledgement could make the live test appear complete without
+issuing a label.
 
 ## Access and prerequisites
 
@@ -33,14 +54,14 @@ negative posts (issue #19), follow the
 - To administer the VM, obtain access from its owner separately. The tested VM
   uses SSH keys; an Ozone login alone does not grant VM access. The temporary
   shared-key arrangement and current network rule are described in the
-  [VM connection guide](azure-vm-access.md).
+  [VM connection guide](../deployment/deployment-vm-access.md).
 
 ## Existing Azure deployment
 
 The demo uses an Ubuntu VM in Azure West US 2. Its public DNS name is
 `team5-spoiler-ozone.westus2.cloudapp.azure.com`, and the labeler identity
 advertises that HTTPS endpoint. Azure allows HTTP and HTTPS publicly. The team
-added a temporary any-IP SSH rule; see the [VM connection guide](azure-vm-access.md)
+added a temporary any-IP SSH rule; see the [VM connection guide](../deployment/deployment-vm-access.md)
 for its scope and removal. The VM is a temporary demo service, so its owner must
 monitor the Azure subscription and credit expiry.
 
@@ -216,14 +237,14 @@ PY
 
 A drained queue alone does not prove a label was published: jobs may also be
 dead-lettered. If the publisher halts, stop and inspect its redacted error;
-see [failure handling](operations.md#failure-handling). Do not send credentials
+see [failure handling](../operations.md#failure-handling). Do not send credentials
 or raw configuration files when requesting help.
 
 **Do not omit `--input` from this live test.** Without it, the reader connects
 to the public Jetstream feed. The keyword detector is a prototype and matches
 unrelated posts containing `spoiler`; `--max-events` does not restrict authors.
 Use dry run for an unrestricted live feed. Controlled publishing limits labels to the configured publisher allowlist; see
-[labeling scope](operations.md#labeling-scope).
+[labeling scope](../operations.md#labeling-scope).
 
 ## 5. Verify the label
 
@@ -276,7 +297,7 @@ propagation. The tested UI workflow and its limits are documented in
   require separate administrator access.
 - **Publisher halt or authentication error:** confirm the account, app
   password, Ozone authorization, PDS URL, and labeler DID. Follow the
-  [publisher recovery steps](operations.md#failure-handling); do not paste
+  [publisher recovery steps](../operations.md#failure-handling); do not paste
   credentials into reports. A PDS `401` or `403` needs investigation, not
   repeated login attempts.
 - **Queue drained but no label:** inspect publisher failures and dead letters;

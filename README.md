@@ -26,7 +26,7 @@ for configuration and migration from older live settings.
 
 ## Team VM access
 
-Teammates can follow the [Azure VM connection guide](documentation/azure-vm-access.md)
+Teammates can follow the [Azure VM connection guide](documentation/deployment/deployment-vm-access.md)
 to connect to the temporary demo and check its service.
 
 ## Try the pipeline locally
@@ -218,8 +218,10 @@ gate` status aggregates every job for branch protection.
   Matching posts produce positive decisions; unmatched posts produce negatives
   and create no label job.
 - Live label publication goes through Ozone's `emitEvent` with the label job
-  ID as `externalId`. A hosted labeler and real-publication evidence are still
-  required before it is enabled (issue #5).
+  ID as `externalId`. Controlled real-publication results are recorded in
+  [Ozone publication evidence](documentation/ozone/ozone-publication-evidence.md)
+  and the [deployed live test](documentation/deployment/deployment-live-test.md);
+  they describe dated tests of a temporary service.
 - Labeler authentication, permission, or login-rate failures halt only the
   publishers; the reader and detectors keep buffering into the label queue and
   the dashboard shows why publishing stopped.

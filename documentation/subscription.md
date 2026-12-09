@@ -40,7 +40,7 @@ and as settings propagate. The **Hide** setting was not tested as part of this
 check; [issue #21](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/issues/21)
 tracks preference-specific behavior.
 
-The [Ozone publication evidence](ozone-publication-evidence.md) records the
+The [Ozone publication evidence](ozone/ozone-publication-evidence.md) records the
 2026-12-05 controlled publication, the source DID and exact post URI/CID, and a
 separate subscriber observation. The service is a temporary demo; availability
 can change. The pipeline's keyword detector is a prototype, so this service

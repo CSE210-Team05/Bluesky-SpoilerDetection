@@ -159,14 +159,13 @@ They are not included in the static documentation site.
 ## Live label publishing
 
 For access, a safe one-post replay, verification, and correction, see the
-[Ozone operator runbook](ozone-operator-runbook.md).
+[Ozone operator runbook](ozone/ozone-operator-runbook.md).
 
-A controlled real-service test is recorded in [Ozone publication evidence](ozone-publication-evidence.md).
+A controlled real-service test is recorded in [Ozone publication evidence](ozone/ozone-publication-evidence.md).
 
 To verify automatic labeling from live Jetstream with controlled posts, follow
-the [automatic labeling verification](automatic-labeling-verification.md)
-procedure and record results in the
-[evidence template](automatic-labeling-evidence.md).
+the [automatic labeling verification](deployment/deployment-automatic-labeling-verification.md)
+procedure and record the observations described there.
 
 Publishers default to `publishers.mode: "dry-run"`: they print and acknowledge
 simulated labels without contacting Bluesky. `"controlled"` publishes only for
@@ -175,12 +174,12 @@ any author. The hosted labeler is described in [MVP spoiler label](spoiler-label
 
 ### How a label is published
 
-Each publisher logs in to the **labeler bot account's PDS** with
+Each publisher logs in to the **authorized moderator account's own PDS** with
 `com.atproto.server.createSession` and sends
 `tools.ozone.moderation.emitEvent` to that PDS with the header
 `atproto-proxy: <labeler_did>#atproto_labeler`, so the PDS forwards the call
 to Ozone with a service-auth token ([XRPC service proxying](https://atproto.com/specs/xrpc)).
-The bot account must be an Ozone team member with the **moderator** role;
+The account must be an Ozone team member with the **moderator** role;
 Ozone rejects label events from triage members. The event is a
 `modEventLabel` with `createLabelVals: ["spoiler"]` on a
 `com.atproto.repo.strongRef` subject (post URI and CID), and `externalId`
@@ -201,7 +200,7 @@ non-secret values belong in this file:
   "retry_base_seconds": 5,
   "retry_max_seconds": 300,
   "live": {
-    "pds_url": "https://<labeler-account-pds>",
+    "pds_url": "https://<moderator-account-pds>",
     "labeler_did": "did:plc:<ozone-service-did>",
     "service_id": "atproto_labeler",
     "request_timeout_seconds": 10,
@@ -220,7 +219,7 @@ the account password:
 
 | Variable | Value |
 | --- | --- |
-| `SPOILER_LABELER_IDENTIFIER` | Handle or DID of the labeler bot account |
+| `SPOILER_LABELER_IDENTIFIER` | Handle or DID of the authorized moderator account |
 | `SPOILER_LABELER_APP_PASSWORD` | App password of that account |
 
 Before starting any process, the coordinator rejects:
@@ -322,7 +321,7 @@ An authorized moderator can remove a label through the Ozone web interface:
    Refresh or reopen the feed and allow time for the correction to propagate.
 
 The controlled correction and its observed subscriber result are recorded in
-[Ozone publication evidence](ozone-publication-evidence.md). This is an Ozone
+[Ozone publication evidence](ozone/ozone-publication-evidence.md). This is an Ozone
 UI workflow; the publisher does not provide a correction command. Label
 removal does not erase the pipeline's published-job idempotency history.
 
