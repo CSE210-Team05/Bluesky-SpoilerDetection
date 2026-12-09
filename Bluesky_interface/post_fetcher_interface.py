@@ -24,6 +24,12 @@ POST_COLLECTION = "app.bsky.feed.post"
 _AUTHOR_DID_PATTERN = re.compile(r"^did:(plc|web):[A-Za-z0-9._:%-]+$")
 
 
+def jetstream_subscription_url(endpoint: str) -> str:
+    """Build the post-only Jetstream URL for an independent observer."""
+    from Bluesky_interface.post_fetcher_core.post_fetcher import build_jetstream_url
+    return build_jetstream_url(endpoint)
+
+
 def normalize_author_dids(raw: Any) -> frozenset[str] | None:
     """Validate an optional author allowlist for accepted post-create events.
 

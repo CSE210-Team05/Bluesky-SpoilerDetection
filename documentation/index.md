@@ -35,3 +35,8 @@ Bluesky Jetstream
 Every accepted event is checkpointed with its durable post insertion. Positive
 detections are acknowledged only after the deterministic label job is durable,
 and labels are acknowledged only after publication succeeds.
+
+## Team VM access
+
+See [Connect to the team Azure VM](azure-vm-access.md) for SSH access to the
+temporary demo and basic service checks.

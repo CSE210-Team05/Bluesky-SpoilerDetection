@@ -66,3 +66,6 @@ pull request. After documentation changes merge to `main`, the separate
 ```shell
 python -m mkdocs build --strict
 ```
+
+The controlled live-test command is covered by offline behavioral tests; it is
+never invoked against public services by the quality gate.

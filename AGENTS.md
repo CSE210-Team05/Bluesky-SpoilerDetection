@@ -207,7 +207,7 @@ python -m pip install -r requirements.txt
 Run the complete local gate before opening or updating a pull request:
 
 ```shell
-python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
+python -m pylint coordinator.py live_verification.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
 python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
 python -m pytest tests/performance -m performance -rA
 python -m mkdocs build --strict
@@ -286,3 +286,11 @@ Update `AGENTS.md` whenever a change affects any of the following:
 
 If code and this guide disagree, treat that as a documentation defect and fix
 both in the same pull request.
+
+The explicit `spoiler-live-test` command creates public posts from two team-controlled
+authors and records bounded evidence from the deployed controlled pipeline. It
+never runs as part of coordinator startup; see `documentation/azure-pipeline.md`.
+
+The temporary Azure VM uses a shared `azureuser` account and team SSH key;
+see `documentation/azure-vm-access.md` for teammate access, the temporary
+any-IP SSH rule, and its removal. Do not commit keys or service credentials.

@@ -19,6 +19,12 @@ import weakref
 from Bluesky_interface.post_fetcher_interface import ClaimedPost, PostQueue
 
 
+def load_keyword_detector(path: str | Path):
+    """Load the detector rules for a controlled verification command."""
+    from spoiler_interface.spoiler_core.spoiler_detector import load_detector
+    return load_detector(path)
+
+
 @dataclass(frozen=True, slots=True)
 class LabelJob:
     job_id: str

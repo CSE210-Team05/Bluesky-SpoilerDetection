@@ -24,6 +24,11 @@ to approved author DIDs; explicit `unrestricted` mode allows all authors.
 See [Live label publishing](documentation/operations.md#live-label-publishing)
 for configuration and migration from older live settings.
 
+## Team VM access
+
+Teammates can follow the [Azure VM connection guide](documentation/azure-vm-access.md)
+to connect to the temporary demo and check its service.
+
 ## Try the pipeline locally
 
 Install the Python package and all development/test dependencies:
@@ -166,7 +171,7 @@ Install the development dependencies, then run the same checks used by GitHub
 Actions:
 
 ```shell
-python -m pylint coordinator.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
+python -m pylint coordinator.py live_verification.py Bluesky_interface label_publisher metrics spoiler_interface benchmarks tests
 python -m pytest -m "not e2e and not performance" --cov --cov-branch --cov-report=term-missing
 python -m pytest tests/performance -m performance -rA
 python -m mkdocs build --strict
