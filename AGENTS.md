@@ -46,6 +46,8 @@ Component ownership is strict:
   post queue schemas, and post queue sharding.
 - `spoiler_interface/` owns detector handoff, label queue schemas, label queue
   sharding, durable positive-result persistence, and recent spoiler history.
+- `spoiler_interface/rules.py` owns the public tag-file parser and immutable
+  normalized rules shared by the coordinator and detector workers.
 - `spoiler_interface/spoiler_core/spoiler_detector.py` owns pure classification
   and the thin detector worker loop.
 - `label_publisher/` owns label publication and publisher acknowledgements.
@@ -147,7 +149,46 @@ shortcut around classification for benchmarks or demos.
 Workers load rules at startup. Stop the coordinator before editing the tag
 configuration, then restart it. Keep that file unchanged during verification
 and record the normalized detector configuration with the results. Dashboard
-configuration-file values do not confirm a worker's loaded rules.
+configuration-file values do not confirm a worker's loaded rules or a queued
+post's eligibility. The dashboard displays top-level `tags`, not scheduled
+windows or their eligibility.
+
+`DESIGN.md` is the source of truth for the incremental scheduled detection
+implementation. The optional `scheduled_rules` tag-file contract is
+documented in `documentation/operations.md`: each rule has exactly `tags`,
+`starts_at`, and `ends_at`, with non-empty normalized keyword strings and
+whole-second RFC 3339 times that normalize within UTC years 0001–9999.
+`load_rules(path)` returns immutable `DetectorRules` containing ordered
+`ScheduledRule` values. It normalizes boundaries to integer UTC Unix seconds
+and names the rule index and field in validation errors. The coordinator
+resolves `detectors.tag_config` from the repository root and validates through this
+parser before queue rectification or child startup, including dry-run mode.
+Detector workers validate before opening queues. Unscheduled tags are always
+eligible; scheduled tags are eligible when `starts_at <= evaluation_time <
+ends_at`. Workers compile patterns once and evaluate windows for each item, so
+transitions apply automatically without a restart. Keep the default tag file
+unchanged while implementing this plan.
+
+`SpoilerItem` carries `evaluation_time: float | None = None`. The worker adapter
+copies it from the claimed post's stored `received_at`, and `isSpoiler()`
+forwards that value to `detector.detect(..., evaluation_time=...)`. Preserve
+two-argument `SpoilerItem(id, text)` construction for unscheduled inputs.
+Unscheduled-only matching accepts the optional keyword argument without using
+it. Detectors with schedules require a finite integer or float timestamp and
+reject missing times, booleans, non-numeric values, and non-finite floats, even
+when the text matches an unscheduled tag.
+Classification never substitutes the current clock.
+
+The evaluation-time policy uses the first stored `PostJob.received_at`
+for live and replayed posts. Fresh replay jobs use replay intake time; events
+at or below the saved stream cursor create no new work. Queue residence,
+duplicate insertion, retries, expired leases, restarts, and shard rectification
+must preserve that timestamp. Workers load saved rules once and evaluate
+windows per item. Keep rules unchanged while draining reproducible work; file
+edits still require a restart. Reuse the existing post timestamp persistence
+without a database migration. Publisher retries consume the existing durable
+label job without reevaluating schedules. Window expiry does not retract
+published labels or alter the identity formed by post URI, CID, and label value.
 
 Keep these metrics distinct:
 
@@ -174,6 +215,16 @@ changes, increment `benchmark_version` and document the rationale. Do not lower
 the threshold merely to make a noisy run pass; inspect the uploaded JSON and
 profile, then rerun once only when the code path is unchanged and runner noise
 is supported by evidence.
+
+`benchmarks.scheduled_throughput` collects supplementary evidence using the
+same public durable benchmark with a real scheduled detector and fixed intake
+time. Default benchmark inputs remain unchanged. The CLI records normalized
+rules, source commit, runtime, completion counters, JSON, and profile output;
+its threshold comparison is informational. CI runs it after the baseline on
+the same runner and uploads both in `pipeline-performance`. Supplementary
+errors appear in the job summary; they do not alter the Required quality gate.
+Record failed or absent measurements as unverified, never as successful runs.
+Use temporary queues and keep `config/performance.json` unchanged.
 
 ## Health and Dashboard Semantics
 
@@ -223,6 +274,16 @@ owns the coordinator and descendants in a process group, uses temporary queues
 and file-backed logs, and verifies cleanup after failures. These subprocess
 checks skip on Windows; run them on POSIX for evidence. A native Windows
 subprocess harness must own its descendants with a Job Object.
+
+The scheduled restart check in `tests/test_runtime_paths.py` uses
+`tests/scheduled_runtime_fixture.py` only inside `owned_process()`. The fixture
+wraps the existing coordinator/worker entry points, reads a temporary clock
+file in each child, and can hold a selected synthetic post before calling the
+real classifier. It never substitutes a classification result. Monotonic
+readiness and cleanup deadlines stay real; schedule boundaries advance through
+the clock file after all first-run descendants stop. Queues, rules, probes,
+logs, and supervision state stay under the test's temporary directory.
+This is a test fixture, not an alternative production startup command.
 
 On POSIX, `python tests/jetstream_smoke.py --commit <source-commit> --timeout 60`
 runs a temporary two-shard, dry-run public Jetstream check. It limits intake to

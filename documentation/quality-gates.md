@@ -55,6 +55,35 @@ keyword/label match for every event while retaining an all-positive workload,
 so the result includes classification plus the worst-case durable label and
 publisher path.
 
+## Supplementary scheduled measurement
+
+Run the same durable pipeline with one scheduled `spoiler` rule, no unscheduled
+tags, a UTC window `[10, 20)`, and fixed intake time `15` for every event:
+
+```shell
+python -m benchmarks.scheduled_throughput --source-commit "$(git rev-parse HEAD)" \
+  --output-directory performance-results
+```
+
+This uses `config/performance.json` for event count and benchmark version.
+It executes real classification and requires every event to complete the
+positive label and publisher path. Processing uses the current clock; the
+stored intake timestamp keeps these jobs eligible after the window's end.
+Schema creation and final completion-counter inspection are outside timing.
+
+The CLI writes `scheduled_pipeline.json`, `scheduled_pipeline.prof`, and
+`scheduled_pipeline.txt`. JSON includes the source commit, Python/platform,
+normalized rules, rule count, fixed intake time, and observed completion
+counters. Its `result.passed` compares throughput with the baseline threshold
+for reference; it does not introduce a scheduled throughput requirement.
+Successful completion returns zero even when that comparison is false.
+
+CI runs it sequentially after the unchanged baseline on the same runner and
+uploads both profiles in `pipeline-performance`. Supplementary execution errors
+are reported in the job summary and do not change the Required quality gate.
+Do not treat a failed or missing supplementary measurement as verified evidence.
+See [scheduled rule evidence](scheduled-rules-evidence.md) for recorded results.
+
 ## Render documentation
 
 Documentation source is stored under `documentation/`. CI runs MkDocs in strict

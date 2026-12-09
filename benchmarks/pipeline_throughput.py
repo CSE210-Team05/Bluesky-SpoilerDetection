@@ -61,7 +61,7 @@ def load_requirements(path: str | Path) -> dict[str, Any]:
     return requirements
 
 
-def _jobs(event_count: int) -> list[PostJob]:
+def _jobs(event_count: int, *, received_at: float | None = None) -> list[PostJob]:
     return [
         PostJob.create(
             stream_id="throughput-benchmark",
@@ -71,6 +71,7 @@ def _jobs(event_count: int) -> list[PostJob]:
             post_cid=f"benchmark-cid-{sequence}",
             author_did="did:plc:benchmark",
             text="Representative spoiler post body used for throughput measurement",
+            received_at=received_at,
         )
         for sequence in range(1, event_count + 1)
     ]
@@ -83,13 +84,16 @@ def run_pipeline_benchmark(
     minimum_throughput: float,
     benchmark_version: int = 1,
     profile_path: str | Path | None = None,
+    detector: KeywordSpoilerDetector | None = None,
+    received_at: float | None = None,
 ) -> ThroughputResult:
     """Run every event through ingestion, detection, and publication.
 
     Queue schema creation is intentionally outside the timed region. The timed
     workload includes job construction, durable ingestion, production keyword
     classification, detector handoff to the label queue, and publisher
-    acknowledgement.
+    acknowledgement. Optional detector and intake inputs support supplementary
+    measurements; omission retains the versioned baseline workload.
     """
     if event_count < 1:
         raise ValueError("event_count must be positive")
@@ -103,14 +107,15 @@ def run_pipeline_benchmark(
     # Every event is positive only after executing the production keyword
     # matcher. This retains the worst-case durable label/publisher workload
     # without bypassing classification.
-    detector = KeywordSpoilerDetector(["spoiler"], version="throughput-v2")
+    if detector is None:
+        detector = KeywordSpoilerDetector(["spoiler"], version="throughput-v2")
     client = _NoOpLabelClient()
     profiler = cProfile.Profile() if profile_path is not None else None
 
     if profiler is not None:
         profiler.enable()
     started_at = time.perf_counter()
-    jobs = _jobs(event_count)
+    jobs = _jobs(event_count, received_at=received_at)
     inserted = sum(
         posts.enqueue_and_checkpoint(
             [job],

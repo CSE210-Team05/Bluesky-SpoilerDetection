@@ -27,6 +27,7 @@ nav:
       - Ozone operator runbook: ozone/ozone-operator-runbook.md
       - Ozone publication evidence: ozone/ozone-publication-evidence.md
   - Quality gates: quality-gates.md
+  - Scheduled rule evidence: scheduled-rules-evidence.md
   - Automatic detection evidence: automatic-detection-evidence.md
 
 extra_javascript:
