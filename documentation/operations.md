@@ -46,7 +46,7 @@ The default detector rules are in `config/spoiler_tags.json`:
 
 | Field | Purpose | Default if omitted |
 | --- | --- | --- |
-| `tags` | Array of strings to match using the [classification rule](pipeline.md#classification-rule). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array produces no positives. | Required |
+| `tags` | Unscheduled keywords to match using the [classification rule](pipeline.md#classification-rule). The detector trims surrounding whitespace, drops blank tags, and removes exact duplicates while preserving order. An empty array disables unscheduled matching; eligible scheduled rules can still match. | Required |
 | `label_value` | Label value stored on every positive label job, independent of the matching tag. | `spoiler` |
 | `version` | Detector version stored on positive label jobs. Set it explicitly to identify the configured rules. | `keyword-v1` |
 
@@ -77,7 +77,9 @@ the detector defaults to `keyword-v1`; both default `label_value` to `spoiler`.
 Detector rules are loaded once at worker startup. The gateway re-reads the
 file on each snapshot refresh, normally about every 0.5 seconds, and the browser
 polls once per second. A failed refresh retains the last good snapshot. Thus
-the dashboard values cannot confirm the rules already loaded by a worker.
+the dashboard values cannot confirm the rules already loaded by a worker or a
+queued post's eligibility. The displayed tags come only from top-level `tags`;
+the dashboard does not display `scheduled_rules` or their current eligibility.
 
 ### Scheduled rule configuration
 
@@ -130,6 +132,11 @@ stays as shown above.
 }
 ```
 
+The example's `2026-12-10T18:00:00-08:00` start is the same instant as
+`2026-12-11T02:00:00Z`; its end normalizes to `2026-12-25T02:00:00Z`.
+To match only within scheduled windows, keep the required top-level `tags`
+array and set it to `[]` in the custom file.
+
 ### Scheduled evaluation time
 
 Scheduled classification uses `PostJob.received_at` as `evaluation_time`.
@@ -152,7 +159,10 @@ UTC normalization: the start is inclusive and the end is exclusive. Eligibility
 allows ordinary keyword matching; a post still needs a matching keyword to
 produce a positive result. Existing unscheduled tags stay active. Matches follow
 configuration order: unscheduled tags first, then eligible scheduled rules and
-their tags. Exact duplicate matches are removed.
+their tags. Exact duplicate matches are removed. Overlapping rules still
+produce one decision and use the same label value. The post URI, CID, and label
+value determine label identity; a rule's window or matching keyword does not
+create a separate logical label job.
 
 Queue residence, retries, and expired-lease redelivery retain the first stored
 `received_at`. Processing time must not replace it. Duplicate insertion of the
@@ -167,22 +177,25 @@ UTC end is `2026-12-25T02:00:00Z`:
 | --- | --- |
 | Received at `2026-12-11T01:59:59Z`, processed after the start | Ineligible: intake was before the window. |
 | Received at `2026-12-11T02:00:00Z`, processed or retried after the end | Eligible: intake was inside the window, including its start. |
+| Received at `2026-12-25T01:59:59Z`, processed after the end | Eligible: intake was still before the end. |
 | Received at `2026-12-25T02:00:00Z` | Ineligible: intake was at the exclusive end. |
+| Received at `2026-12-25T02:00:01Z` | Ineligible: intake was after the window. |
 | A previously unseen event with old `createdAt` and `time_us` values is accepted by replay inside the window | Eligible: fresh replay intake determines eligibility. |
 | The same replay event arrives again at or below the saved cursor | Skipped: no new job or replacement intake timestamp. |
 
 Retain the saved tag file across coordinator and worker restarts. Workers
 load it once at startup and compile all keyword patterns once. They evaluate
-windows for each item, so newly
-received posts reflect window transitions automatically. File edits still use
-the stop, edit, restart procedure below. Keep the file unchanged while draining
+windows for each item, so newly received posts reflect window transitions
+automatically. File edits still use the stop, edit, restart procedure below.
+Keep the file unchanged while draining
 work whose results must remain reproducible; timestamp preservation alone does
 not preserve decisions if the rules change.
 
 The existing timestamp persistence and shard-rectification paths in
 `Bluesky_interface/post_fetcher_interface.py` already preserve `received_at`.
 This implementation needs no database migration. Schedules control detection
-eligibility; they do not expire or retract labels already published.
+eligibility; they do not expire or retract labels already published. Publisher
+retries use the durable label job and do not evaluate schedules again.
 
 ### Applying rule changes and recording configuration
 

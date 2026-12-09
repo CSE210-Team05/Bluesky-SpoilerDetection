@@ -214,10 +214,20 @@ The interface is a library instantiated inside every detector worker, not a
 load balancer or separately deployed service. Each worker has an independent
 adapter and asynchronous result writer. SQLite arbitrates competing claims.
 
-The adapter exposes `SpoilerItem(id, text, evaluation_time)` and copies the
-evaluation time from the claimed post's stored `received_at`. `isSpoiler`
-forwards this timestamp to `KeywordSpoilerDetector.detect` without substituting
-processing time. Legacy unscheduled inputs may omit the optional timestamp.
+The adapter exposes `SpoilerItem(id, text, evaluation_time)` with
+`evaluation_time: float | None = None` and copies the timestamp from the claimed
+post's stored `received_at`. `isSpoiler` forwards it to
+`KeywordSpoilerDetector.detect(..., evaluation_time=...)` without substituting
+processing time. Legacy unscheduled inputs may omit the optional timestamp;
+detectors with schedules require a finite integer or float, rejecting booleans
+and missing or non-finite values even for unscheduled matches.
+
+Both live Jetstream and fresh JSON Lines replay use first intake time, rather
+than post creation or source event time. Cursor-suppressed replay creates no new
+work. Backlog, duplicate insertion, retries, expired leases, queue reopen, and
+shard rectification preserve the first stored timestamp. Scheduling reuses this
+existing persistence and requires no database migration. See the
+[intake-time examples](documentation/operations.md#scheduled-evaluation-time).
 
 `spoiler_interface/spoiler_core/spoiler_detector.py` contains the detection
 logic as `isSpoiler(item, detector) -> (id, bool)`. It has no queue, transaction, retry,
@@ -237,6 +247,15 @@ numeric evaluation time and never reads the current clock. Matching any eligible
 tag produces a positive decision; no match produces a negative decision.
 Classification remains pure, while the enclosing
 interface owns the durable handoff and source acknowledgement described above.
+
+Workers load the saved rule file and compile patterns once at startup. They
+check eligibility for each item, so start and end transitions apply
+automatically without restarting workers. File edits require the existing
+stop, edit, restart procedure; keep rules unchanged while draining work whose
+decisions must remain reproducible. Publisher retries reuse durable label jobs
+without classifying again. Ending a window does not expire or retract published
+labels, and overlapping matches retain the same identity formed by post URI,
+CID, and label value.
 
 The term *detector* is used here instead of *labeler* to distinguish content
 classification from the AT Protocol labeling service that publishes labels.
@@ -366,7 +385,7 @@ because the dashboard is not published or shared across machines.
 
 The dashboard displays:
 
-- the current tags or label values that classify a post as a spoiler;
+- top-level tags, label value, and detector version read from the tag file;
 - configured and currently busy detector and publisher workers;
 - worker utilization, completion-based traversal time, and average SQLite
   claim time;
@@ -381,6 +400,12 @@ The dashboard displays:
 Rates alone show throughput, while queue depth and oldest-job age reveal where
 work is accumulating. The dashboard remains informational and cannot change
 the active spoiler tags or any runtime configuration.
+
+Displayed configuration comes from the file selected by `metrics.tag_config`,
+which the gateway re-reads during snapshot refresh. It does not confirm rules
+loaded by a worker or eligibility at a queued post's stored intake time.
+Scheduled windows and their eligibility are not displayed. Use the saved,
+normalized detector rules and original intake timestamp to reproduce a decision.
 
 Latency is measured at durable completion rather than at claim time. The post
 receipt timestamp follows positive jobs into the label queue, allowing the

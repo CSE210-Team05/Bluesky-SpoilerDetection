@@ -136,16 +136,19 @@ shortcut around classification for benchmarks or demos.
 Workers load rules at startup. Stop the coordinator before editing the tag
 configuration, then restart it. Keep that file unchanged during verification
 and record the normalized detector configuration with the results. Dashboard
-configuration-file values do not confirm a worker's loaded rules.
+configuration-file values do not confirm a worker's loaded rules or a queued
+post's eligibility. The dashboard displays top-level `tags`, not scheduled
+windows or their eligibility.
 
 `DESIGN.md` is the source of truth for the incremental scheduled detection
 implementation. The optional `scheduled_rules` tag-file contract is
 documented in `documentation/operations.md`: each rule has exactly `tags`,
 `starts_at`, and `ends_at`, with non-empty normalized keyword strings and
 whole-second RFC 3339 times that normalize within UTC years 0001–9999.
-`load_rules(path)` normalizes boundaries to integer UTC Unix seconds and names
-the rule index and field in validation errors. The coordinator resolves
-`detectors.tag_config` from the repository root and validates through this
+`load_rules(path)` returns immutable `DetectorRules` containing ordered
+`ScheduledRule` values. It normalizes boundaries to integer UTC Unix seconds
+and names the rule index and field in validation errors. The coordinator
+resolves `detectors.tag_config` from the repository root and validates through this
 parser before queue rectification or child startup, including dry-run mode.
 Detector workers validate before opening queues. Unscheduled tags are always
 eligible; scheduled tags are eligible when `starts_at <= evaluation_time <
@@ -159,7 +162,8 @@ forwards that value to `detector.detect(..., evaluation_time=...)`. Preserve
 two-argument `SpoilerItem(id, text)` construction for unscheduled inputs.
 Unscheduled-only matching accepts the optional keyword argument without using
 it. Detectors with schedules require a finite integer or float timestamp and
-reject missing times, booleans, non-numeric values, and non-finite floats.
+reject missing times, booleans, non-numeric values, and non-finite floats, even
+when the text matches an unscheduled tag.
 Classification never substitutes the current clock.
 
 The evaluation-time policy uses the first stored `PostJob.received_at`
@@ -169,7 +173,9 @@ duplicate insertion, retries, expired leases, restarts, and shard rectification
 must preserve that timestamp. Workers load saved rules once and evaluate
 windows per item. Keep rules unchanged while draining reproducible work; file
 edits still require a restart. Reuse the existing post timestamp persistence
-without a database migration.
+without a database migration. Publisher retries consume the existing durable
+label job without reevaluating schedules. Window expiry does not retract
+published labels or alter the identity formed by post URI, CID, and label value.
 
 Keep these metrics distinct:
 

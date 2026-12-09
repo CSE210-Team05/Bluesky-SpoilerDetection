@@ -26,9 +26,29 @@ Unscheduled tags are always eligible. A scheduled rule is eligible when its UTC
 start is at or before the post's stored intake timestamp and that timestamp is
 strictly before its end. Workers check this for every item using the rules
 loaded at startup, so newly received posts reflect transitions automatically.
-Queued and retried posts retain their original intake context. See
-[scheduled evaluation time](operations.md#scheduled-evaluation-time) for the
-configuration, replay policy, and restart procedure.
+`SpoilerWorkerInterface` copies `PostJob.received_at` into
+`SpoilerItem.evaluation_time`, and `isSpoiler()` forwards it to the detector.
+Legacy unscheduled inputs may omit the timestamp; a detector with schedules
+requires a finite integer or float, including when an unscheduled tag matches.
+Missing times, booleans, non-numeric values, and non-finite floats are rejected.
+
+Queued and retried posts retain their original intake context through expired
+leases, restarts, and shard rectification. Fresh replay uses replay intake time;
+events at or below the saved cursor create no new work. This uses the existing
+timestamp schema without a database migration. The public
+`spoiler_interface.rules.load_rules()` parser validates and normalizes the saved
+configuration before coordinator queue preparation and worker startup.
+
+Keep the saved rule file across restarts and unchanged while draining work
+whose results must remain reproducible. Editing it requires stopping and
+restarting the coordinator. Window transitions use the loaded rules and require
+no restart. See [scheduled configuration](operations.md#scheduled-rule-configuration)
+and [intake-time examples](operations.md#scheduled-evaluation-time).
+
+Overlapping eligible rules combine ordinary keyword matches into one decision.
+All matches use the file's label value and the existing identity formed by post
+URI, CID, and label value. Publisher retries use the durable label job without
+reevaluating schedules. Window expiry does not retract already published labels.
 
 Keyword matching is the MVP's classification rule. A positive decision records
 a keyword match; it does not establish whether the text reveals a story
@@ -67,6 +87,12 @@ configured tag. Contextual false positives and label correction belong to
 
 The interface modules own their schemas. Other components use those interfaces
 instead of issuing SQL against their databases.
+
+The dashboard reads top-level tags, label value, and detector version from the
+file selected by `metrics.tag_config`. It does not display scheduled windows
+or confirm a worker's loaded rules or a queued post's eligibility. See
+[configuration visibility](operations.md#spoiler-tags) before using the display
+to interpret a classification.
 
 ## Delivery semantics
 
