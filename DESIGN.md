@@ -15,9 +15,11 @@ feature is not yet implemented.
 
 Workers load keyword rules from the file selected by `detectors.tag_config`
 (default `config/spoiler_tags.json`) at startup. Classification uses
-case-insensitive whole-word matching. All configured keywords remain active,
-and changing the loaded rules requires a coordinator restart. There is no
-schedule configuration or scheduling test coverage.
+case-insensitive whole-word matching. All configured unscheduled keywords remain
+active, and changing the loaded rules requires a coordinator restart. The shared
+configuration parser validates optional `scheduled_rules`, with parser and
+startup validation tests. Workers do not yet apply scheduled window eligibility;
+controlled classification and recovery tests remain for later steps.
 
 ## Required Behavior
 

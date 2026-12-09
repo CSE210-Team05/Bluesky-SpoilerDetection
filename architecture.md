@@ -68,6 +68,7 @@ origin. SQLite databases and pipeline control operations remain private.
 |       `-- post_fetcher.py
 |-- spoiler_interface/
 |   |-- __init__.py
+|   |-- rules.py
 |   |-- spoiler_interface.py
 |   `-- spoiler_core/
 |       `-- spoiler_detector.py
@@ -194,6 +195,12 @@ the same transaction so it cannot checkpoint past work that was not durably
 queued.
 
 ### Spoiler Interface
+
+`spoiler_interface/rules.py` is the public configuration parser shared by the
+coordinator and detector workers. It returns immutable normalized tags and
+scheduled windows, validating the tag file before queues are prepared.
+Scheduled boundaries are integer UTC Unix seconds; window evaluation remains
+pending in the incremental implementation.
 
 `spoiler_interface/spoiler_interface.py` is the only public boundary for
 spoiler detection and its results. It is responsible for:
