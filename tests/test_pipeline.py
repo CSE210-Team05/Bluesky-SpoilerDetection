@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import closing
+from dataclasses import replace
 from io import BytesIO
 import json
 import multiprocessing
@@ -42,15 +43,19 @@ from metrics.gateway import (
     run_gateway,
 )
 from metrics.snapshot import build_snapshot
+from spoiler_interface.rules import ScheduledRule
 from spoiler_interface.spoiler_core.spoiler_detector import (
     KeywordSpoilerDetector,
     isSpoiler,
+    load_detector,
     process_once as detect_once,
 )
 from spoiler_interface.spoiler_interface import (
     LabelJob,
     LabelQueue,
+    PostIdentifier,
     ShardedLabelQueue,
+    SpoilerItem,
     SpoilerWorkerInterface,
     rectify_label_shards,
 )
@@ -513,10 +518,11 @@ def test_mixed_classifier_failure_retries_then_preserves_dead_work(
             posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence, now=100)
 
         class BrokenItemDetector(KeywordSpoilerDetector):
-            def detect(self, text: str):
+            def detect(self, text: str, *, evaluation_time: float | None = None):
+                assert evaluation_time == 100.0
                 if text.startswith("broken"):
                     raise RuntimeError("controlled classification failure")
-                return super().detect(text)
+                return super().detect(text, evaluation_time=evaluation_time)
 
         with SpoilerWorkerInterface(
             posts, labels, "mixed-failure", label_value="spoiler", detector_version="recovery-v1",
@@ -852,6 +858,173 @@ def test_detector_function_returns_only_id_and_decision(
     assert identifier.post_uri == job.post_uri
     assert identifier.post_cid == job.post_cid
     assert decision is expected_decision
+    assert item.evaluation_time == job.received_at
+
+
+@pytest.mark.parametrize(("text", "expected"), [("SPOILER!", True), ("ordinary", False)])
+def test_two_argument_spoiler_item_preserves_unscheduled_classification(text: str, expected: bool) -> None:
+    identifier = PostIdentifier("legacy-job", "at://post", "cid")
+    item = SpoilerItem(identifier, text)
+    assert item.evaluation_time is None
+    assert isSpoiler(item, KeywordSpoilerDetector(["spoiler"])) == (identifier, expected)
+
+
+@pytest.mark.parametrize("evaluation_time", [None, 0.0, 100.25, -1.0])
+def test_is_spoiler_forwards_the_exact_evaluation_time(
+    monkeypatch: pytest.MonkeyPatch, evaluation_time: float | None,
+) -> None:
+    identifier = PostIdentifier("timed-job", "at://post", "cid")
+    item = SpoilerItem(identifier, "SPOILER!", evaluation_time=evaluation_time)
+    detector = KeywordSpoilerDetector(["spoiler"])
+    original_detect = detector.detect
+    observed: list[tuple[str, float | None]] = []
+
+    def record_time(text: str, *, evaluation_time: float | None):
+        observed.append((text, evaluation_time))
+        return original_detect(text, evaluation_time=evaluation_time)
+
+    monkeypatch.setattr(detector, "detect", record_time)
+    assert isSpoiler(item, detector) == (identifier, True)
+    assert observed == [(item.text, evaluation_time)]
+
+
+@pytest.mark.parametrize("received_at", [0.0, 100.25])
+def test_worker_items_preserve_intake_time_through_classification_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, received_at: float,
+) -> None:
+    clock = [1_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = replace(post_job(), received_at=received_at)
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence)
+        detector = KeywordSpoilerDetector(["spoiler"])
+        with SpoilerWorkerInterface(
+            posts, labels, "timed-retry", label_value=detector.label_value,
+            detector_version=detector.version, retry_delay_seconds=0,
+        ) as worker:
+            first = worker.get_items()[0]
+            assert first.evaluation_time == received_at
+            worker.submit_error(first.id, RuntimeError("controlled classification failure"))
+            assert worker.flush() == {"positive": 0, "negative": 0, "failed": 1}
+            clock[0] += 100
+            retried = worker.get_items()[0]
+            assert retried == first
+            worker.submit_result(*isSpoiler(retried, detector))
+            assert worker.flush() == {"positive": 1, "negative": 0, "failed": 1}
+        assert posts.metrics()["acknowledged_total"] == 1
+        assert posts.metrics()["retried_total"] == 1
+        published = labels.claim("observer")
+        assert len(published) == labels.metrics()["enqueued_total"] == 1
+        assert published[0].job.pipeline_started_at == received_at
+        assert (published[0].job.post_uri, published[0].job.post_cid) == (job.post_uri, job.post_cid)
+
+
+def test_reclaimed_worker_items_keep_timestamp_and_original_claim_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [15.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = replace(post_job(), received_at=12.5)
+        posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence)
+        detector = KeywordSpoilerDetector([], scheduled_rules=[ScheduledRule(("spoiler",), 10, 20)])
+        with SpoilerWorkerInterface(
+            posts, labels, "same-worker", label_value="spoiler", detector_version="test-v1", lease_seconds=1,
+        ) as old, SpoilerWorkerInterface(
+            posts, labels, "same-worker", label_value="spoiler", detector_version="test-v1",
+        ) as replacement:
+            first = old.get_items()[0]
+            assert isSpoiler(first, detector) == (first.id, True)
+            clock[0] = 21.0
+            reclaimed = replacement.get_items()[0]
+            assert reclaimed == first
+            assert reclaimed.evaluation_time == 12.5
+            assert isSpoiler(reclaimed, detector) == (reclaimed.id, True)
+            old.submit_error(first.id, RuntimeError("expired classification"))
+            assert old.flush()["failed"] == 1
+            assert posts.metrics()["leased"] == 1
+            assert posts.metrics()["retried_total"] == 0
+            replacement.submit_result(*isSpoiler(reclaimed, detector))
+            assert replacement.flush() == {"positive": 1, "negative": 0, "failed": 0}
+        assert posts.metrics()["acknowledged_total"] == 1
+        assert labels.metrics()["enqueued_total"] == 1
+        assert labels.claim("lease-observer")[0].job.pipeline_started_at == 12.5
+
+
+@pytest.mark.parametrize(("failure", "received_at", "retry_at", "expected"), [
+    ("classification", 99.0, 104.0, False), ("classification", 105.0, 111.0, True),
+    ("enqueue", 105.0, 111.0, True), ("acknowledge", 105.0, 111.0, True),
+])
+def test_scheduled_failures_retry_across_boundaries_with_one_logical_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
+    received_at: float, retry_at: float, expected: bool,
+) -> None:
+    clock = [received_at]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({
+        "tags": [], "label_value": "spoiler", "version": "schedule-failure-v1",
+        "scheduled_rules": [{"tags": ["spoiler"], "starts_at": "1970-01-01T00:01:40Z",
+                             "ends_at": "1970-01-01T00:01:50Z"}],
+    }), encoding="utf-8")
+    saved_rules = tags.read_bytes()
+    detector = load_detector(tags)
+    original_detect = detector.detect
+    observed: list[tuple[float | None, bool]] = []
+
+    def detect_then_fail_once(text: str, *, evaluation_time: float | None = None):
+        result = original_detect(text, evaluation_time=evaluation_time)
+        observed.append((evaluation_time, result.is_spoiler))
+        if failure == "classification" and len(observed) == 1:
+            raise RuntimeError("controlled classification failure")
+        return result
+
+    monkeypatch.setattr(detector, "detect", detect_then_fail_once)
+    with closing(PostQueue(tmp_path / "posts.sqlite3")) as posts, closing(LabelQueue(tmp_path / "labels.sqlite3")) as labels:
+        job = replace(post_job(), received_at=received_at)
+        assert posts.enqueue_and_checkpoint([job], stream_id=job.stream_id, sequence=job.sequence) == 1
+        enqueue, acknowledge = labels.enqueue, posts.acknowledge
+        attempted: list[LabelJob] = []
+        ack_calls = 0
+
+        def enqueue_then_fail_once(label: LabelJob, *, now: float | None = None) -> bool:
+            attempted.append(label)
+            if failure == "enqueue" and len(attempted) == 1:
+                raise RuntimeError("controlled label insertion failure")
+            return enqueue(label, now=now)
+
+        def acknowledge_after_durability(*args, **kwargs) -> bool:
+            nonlocal ack_calls
+            ack_calls += 1
+            assert labels.metrics()["enqueued_total"] == int(expected)
+            if failure == "acknowledge" and ack_calls == 1:
+                return False
+            return acknowledge(*args, **kwargs)
+
+        monkeypatch.setattr(labels, "enqueue", enqueue_then_fail_once)
+        monkeypatch.setattr(posts, "acknowledge", acknowledge_after_durability)
+        with SpoilerWorkerInterface(posts, labels, "scheduled-retry", label_value=detector.label_value,
+                                    detector_version=detector.version, retry_delay_seconds=0) as worker:
+            first = detect_once(worker, detector)
+            assert first["claimed"] == 1 and first["failed"] == int(failure == "classification")
+            assert worker.flush() == {"positive": 0, "negative": 0, "failed": 1}
+            assert posts.metrics()["acknowledged_total"] == 0
+            assert labels.metrics()["enqueued_total"] == int(failure == "acknowledge")
+            clock[0] = retry_at
+            assert detect_once(worker, detector) == {
+                "claimed": 1, "positive": int(expected), "negative": int(not expected), "failed": 0,
+            }
+            assert worker.flush() == {"positive": int(expected), "negative": int(not expected), "failed": 1}
+        assert observed == [(received_at, expected), (received_at, expected)]
+        assert posts.metrics()["ingested_total"] == posts.metrics()["acknowledged_total"] == 1
+        assert posts.metrics()["retried_total"] == 1 and posts.metrics()["dead"] == 0
+        delivered = labels.claim("observer", limit=10)
+        assert len(delivered) == labels.metrics()["enqueued_total"] == int(expected)
+        if expected:
+            assert {label.job_id for label in attempted} == {delivered[0].job.job_id}
+            assert delivered[0].job.pipeline_started_at == received_at
+            assert (delivered[0].job.post_uri, delivered[0].job.post_cid) == (job.post_uri, job.post_cid)
+    assert tags.read_bytes() == saved_rules
 
 
 def test_label_write_does_not_block_classification_worker(
