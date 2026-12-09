@@ -91,6 +91,10 @@ behavior to the owning interface and exercise it through that public API.
   leases. Each claim receives a fresh token even when an attempt is refunded;
   callers must forward the original token rather than fetching a newer one.
 - Retries and expired leases must not create a second logical job.
+- A temporary post-queue writer lock is retryable; never treat it as a bad
+  classification. Claim and lease-fencing timestamps are evaluated after the
+  write lock is acquired. Persistent contention must remain visible and must
+  not cause a premature acknowledgement.
 - `PostQueue.acknowledge` and `PostQueue.retry` require the `attempt_count`
   captured in `ClaimedPost`. They reject expired or replaced claims, including
   reclaim under the same worker ID. The handoff adapter forwards that captured

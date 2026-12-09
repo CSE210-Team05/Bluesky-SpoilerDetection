@@ -234,6 +234,19 @@ of verification so every worker loads the same rules. Window transitions use
 the saved rules without reloading the file. Hot reload of file edits remains
 separate work; a dashboard refresh does not reload workers.
 
+## Post-queue contention
+
+The reader, detector claims, and completion acknowledgements share each post
+shard's SQLite writer lock. A temporary busy or locked error while claiming is
+reported and retried by the detector without treating an unclaimed post as a
+classification failure. A completion acknowledgement retries a temporary
+post-queue lock once; if it still cannot obtain the lock, the worker reports an
+error and leaves the lease for redelivery. Deterministic label identity and the
+existing acknowledgement fence protect that redelivery. Persistent contention
+can still cause backlog or worker failure, so monitor queue age, source lag,
+retries, and the service journal; retries do not establish sufficient capacity.
+Lease creation and expiry checks use the time after acquiring the write lock.
+
 ## Dashboard and health
 
 The coordinator serves the dashboard and JSON metrics from the same loopback
