@@ -9,8 +9,9 @@ under `data/` are used for verification.
 
 The feature base after Steps 1–7 is
 `e8c14d185b4ba39451698bfe85977495eaf4a23d`. Step 8 adds reproducible supplementary
-measurement and evidence. Its final CI source and artifact references will be
-recorded after the implementation branch is tested.
+measurement and evidence in implementation commit
+`e553204084aacb63f75b4772c3de2b35ee7c365d`. Its Linux CI source and artifact
+references will be recorded after the implementation branch is tested.
 
 | Step | Implementation PR |
 | --- | --- |
@@ -70,7 +71,7 @@ The parser matrix covers omitted/empty schedules, keyword normalization,
 equivalent timezone offsets, `Z`, UTC date limits, invalid types/fields,
 timezone omission, separators, fractional/leap seconds, and equal/reversed
 windows. Matching checks include overlaps, exact duplicate matches,
-unscheduled rules, unmatched text, case differences, and Unicode whole-word
+unscheduled rules, unmatched text, case differences, and whole-word
 boundaries. Tests reject absent, boolean, non-numeric, and non-finite evaluation
 timestamps for scheduled detectors, including unscheduled matches.
 
@@ -93,6 +94,24 @@ This workspace is Windows with Python 3.13.5 and has no installed WSL distro
 or container runtime. A complete local POSIX gate cannot run here. The final
 PR's Linux CI executes the POSIX subprocess tests and every required command;
 CI evidence is reported separately from native Windows results.
+
+Native verification on measurement source `e553204084aacb63f75b4772c3de2b35ee7c365d`:
+
+| Check | Observed result |
+| --- | --- |
+| Focused scheduling/pipeline/runtime suite | 271 passed, 2 failed, 3 POSIX skips. |
+| Supplementary benchmark tests | 3 passed; actual classification at intake `15`/processing `100`, durable completion counters, baseline defaults, and a non-gating CLI result below the reference threshold. |
+| Full coverage suite | 444 passed, 2 failed, 3 POSIX skips, 2 deselected; 92.90% combined coverage. |
+| Full Pylint | Four existing Windows findings for POSIX APIs: `os.killpg`, `signal.SIGKILL`, `os.O_NONBLOCK`, `os.mkfifo`. Changed benchmark/test files pass lint. |
+| Strict MkDocs and diff whitespace | Passed. |
+| Chromium installation | Passed. |
+| Browser E2E | 1 skipped: POSIX named-pipe fixture. |
+
+Both suite failures are unchanged Windows limitations:
+`test_label_database_rectification_preserves_backlog_and_publication_history`
+fails with WinError 32 when removing an open SQLite file, and
+`test_metrics_http_port_reuses_closed_address_not_active_listener` has a POSIX
+active-bind expectation. The native complete gate did **not** pass.
 
 ## Performance artifacts
 
@@ -118,6 +137,22 @@ supplementary execution is unverified, even if the required baseline passes.
 Workflow artifacts expire after 14 days; retain the JSON and profiles if needed
 for longer comparison. This report retains measured values and reproduction
 commands independently of artifact availability.
+
+Native measurements were run once each, sequentially, on Windows 11/Python
+3.13.5. The ignored `performance-results/step8-native/` directory retains both
+JSON files and profiles:
+
+| Measurement | Events | Elapsed seconds | Events/s | Comparison with 100 events/s |
+| --- | --- | --- | --- | --- |
+| Required baseline | 250 | 7.234256 | 34.557804 | Failed. |
+| Supplementary scheduled | 250 | 7.112792 | 35.147943 | Below the reference threshold; completion succeeded. |
+
+The supplementary counters report 250 ingested, acknowledged, positive labels,
+and publications, with zero remaining jobs. SQLite execution accounts for
+6.213 seconds of the baseline's 7.232-second profile and 6.075 seconds of the
+scheduled run's 7.110-second profile. No threshold was lowered and no noisy
+measurement was rerun. These native values do not establish POSIX capacity;
+the final Linux baseline must pass its own required gate.
 
 ## Reproduce
 
