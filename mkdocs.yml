@@ -34,6 +34,8 @@ nav:
       - Ozone operator runbook: ozone/ozone-operator-runbook.md
   - Operations:
       - Run and configure: operations.md
+      - Configuration reference: operations/configuration-reference.md
+      - Troubleshooting: operations/troubleshooting.md
   - Testing and verification:
       - Quality gates: quality-gates.md
       - Controlled live test: deployment/deployment-live-test.md

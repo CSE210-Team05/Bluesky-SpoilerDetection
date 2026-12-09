@@ -3,7 +3,7 @@
 This page explains how the pipeline responds when part of it fails. The
 general approach: keep work durable, retry what might succeed later, stop
 what cannot, and never let one stage's failure lose another stage's results.
-Operator steps are in [Operations](../operations.md).
+Operator steps are in [Troubleshooting](../operations/troubleshooting.md).
 
 ## Process failures
 

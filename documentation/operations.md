@@ -24,7 +24,10 @@ python coordinator.py --max-events 100
 
 ## Configuration
 
-Runtime settings live in `config/pipeline.json`. The most consequential
+Runtime settings live in `config/pipeline.json`. Every key, with its type,
+default, and effect, is listed in the
+[configuration reference](operations/configuration-reference.md). If
+something goes wrong, see [Troubleshooting](operations/troubleshooting.md). The most consequential
 capacity settings are the number of post and label shards, detector workers,
 publisher workers, and each worker's batch and polling values.
 
@@ -435,24 +438,12 @@ instead of calling `createSession` again.
 
 ### Correct an incorrect label in Ozone
 
-An authorized moderator can remove a label through the Ozone web interface:
-
-1. Sign in to the Ozone service and find the affected post by its Bluesky URL
-   or AT URI. Confirm the subject and its currently applied label.
-2. Open **Take Action**, choose **Label**, and deselect the active `spoiler`
-   chip so it is no longer highlighted. Add a reason for the action if useful.
-3. Submit the action and confirm the moderation history reports `spoiler` as
-   removed. The action affects only the selected subject.
-4. Verify the service's `com.atproto.label.queryLabels` response for that post
-   and labeler DID. The tested Ozone service returned a `spoiler` record with
-   `neg: true`; a returned label record is therefore not necessarily active.
-5. Check the post from a subscribed Bluesky account with a warning preference.
-   Refresh or reopen the feed and allow time for the correction to propagate.
-
-The controlled correction and its observed subscriber result are recorded in
-[Ozone publication evidence](ozone/ozone-publication-evidence.md). This is an Ozone
-UI workflow; the publisher does not provide a correction command. Label
-removal does not erase the pipeline's published-job idempotency history.
+Labels are corrected by an authorized moderator in the Ozone web interface;
+the publisher has no correction command. Follow
+[Correct a label](ozone/ozone-operator-runbook.md#6-correct-a-label) in the
+operator runbook. A correction does not erase the pipeline's published-label
+history, so the pipeline does not publish the same label for that post
+version again.
 
 ### Idempotency
 
