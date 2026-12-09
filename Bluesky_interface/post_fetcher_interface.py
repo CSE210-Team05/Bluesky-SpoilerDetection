@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -31,7 +32,22 @@ def jetstream_subscription_url(endpoint: str) -> str:
 
 
 class PostQueueBusy(sqlite3.OperationalError):
-    """A claim could not acquire the post queue's SQLite writer lock."""
+    """A post-queue transaction could not acquire SQLite's writer lock."""
+
+
+def normalize_max_posts_per_second(value: Any) -> float | None:
+    """Validate the optional live-ingestion sample rate."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("reader.max_posts_per_second must be a finite positive number")
+    try:
+        rate = float(value)
+    except OverflowError as error:
+        raise ValueError("reader.max_posts_per_second must be a finite positive number") from error
+    if not math.isfinite(rate) or rate <= 0:
+        raise ValueError("reader.max_posts_per_second must be a finite positive number")
+    return rate
 
 
 def normalize_author_dids(raw: Any) -> frozenset[str] | None:

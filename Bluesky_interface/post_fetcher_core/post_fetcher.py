@@ -17,6 +17,7 @@ from Bluesky_interface.post_fetcher_interface import (
     PostQueue,
     ShardedPostQueue,
     normalize_author_dids,
+    normalize_max_posts_per_second,
 )
 
 
@@ -69,6 +70,7 @@ class PostReader:
         stream_id: str,
         *,
         author_dids: Iterable[str] | None = None,
+        max_posts_per_second: float | None = None,
     ):
         self.queue = queue
         self.stream_id = stream_id
@@ -78,14 +80,19 @@ class PostReader:
         self.author_dids = normalize_author_dids(
             None if author_dids is None else list(author_dids)
         )
+        self.max_posts_per_second = normalize_max_posts_per_second(max_posts_per_second)
+        self._next_sample_at = None
 
     def process_event(self, event: dict[str, Any]) -> int:
         sequence, jobs = parse_jetstream_event(event, self.stream_id)
         if self.author_dids is not None:
             jobs = [job for job in jobs if job.author_did in self.author_dids]
+        if jobs and self.max_posts_per_second is not None:
+            if self._next_sample_at is not None and time.monotonic() < self._next_sample_at:
+                jobs = []
         raw_time_us = event.get("time_us")
         source_event_at = None if raw_time_us is None else int(raw_time_us) / 1_000_000
-        if self.author_dids is not None and not jobs:
+        if (self.author_dids is not None or self.max_posts_per_second is not None) and not jobs:
             self._pending_checkpoint = (sequence, source_event_at)
             self._pending_count += 1
             if time.monotonic() - self._last_checkpoint_at >= 0.5:
@@ -98,6 +105,8 @@ class PostReader:
         self._pending_checkpoint = None
         self._pending_count = 0
         self._last_checkpoint_at = time.monotonic()
+        if result and self.max_posts_per_second is not None:
+            self._next_sample_at = self._last_checkpoint_at + 1.0 / self.max_posts_per_second
         return result
 
     def flush_checkpoint(self) -> None:
@@ -299,6 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--collection", default=POST_COLLECTION)
     parser.add_argument("--max-events", type=int, help="exit after receiving this many live messages")
+    parser.add_argument("--max-posts-per-second", type=float, help="sample live accepted posts at this maximum rate")
     parser.add_argument("--open-timeout", type=float, default=10.0)
     parser.add_argument("--ping-interval", type=float, default=20.0)
     parser.add_argument("--ping-timeout", type=float, default=20.0)
@@ -313,11 +323,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         author_dids = normalize_author_dids(args.author_did)
+        max_rate = normalize_max_posts_per_second(args.max_posts_per_second)
+        if max_rate is not None and not args.endpoint:
+            raise ValueError("reader.max_posts_per_second requires live Jetstream input")
     except ValueError as error:
         parser.error(str(error))
     databases = args.database or [Path("data/posts.sqlite3")]
     queue = ShardedPostQueue(databases)
-    reader = PostReader(queue, args.stream_id, author_dids=author_dids)
+    reader = PostReader(queue, args.stream_id, author_dids=author_dids, max_posts_per_second=max_rate)
     if args.endpoint:
         result = asyncio.run(
             run_live_reader(

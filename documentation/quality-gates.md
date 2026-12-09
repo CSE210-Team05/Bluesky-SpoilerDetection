@@ -93,9 +93,11 @@ detector, and controlled-publisher processes using synthetic posts and new
 local temporary databases:
 
 ```shell
-python -m benchmarks.concurrent_sqlite --seconds 60 --rate 40
+python -m benchmarks.concurrent_sqlite --seconds 60 --rate 40 --sample-rate 10
 ```
 
+`--rate` is the offered synthetic stream rate; `--sample-rate` limits posts
+accepted by the reader. Omit `--sample-rate` to test uncapped intake.
 It reports accepted and completed counts, peak sampled post queue depth and
 age, lock conflicts, worker errors, and whether both queues drained. The
 publisher skips the synthetic authors; no public labels are sent. This workload

@@ -247,6 +247,35 @@ can still cause backlog or worker failure, so monitor queue age, source lag,
 retries, and the service journal; retries do not establish sufficient capacity.
 Lease creation and expiry checks use the time after acquiring the write lock.
 
+## Optional live intake sampling
+
+For a capacity-limited demo, set `reader.max_posts_per_second` to a finite
+positive number in the pipeline configuration (for example, `10`). Omit it for
+uncapped intake. This is a live Jetstream setting; it is rejected for replay.
+The reader accepts at most one eligible post per configured interval, beginning
+with the first eligible post. Other eligible posts arriving before the next slot
+are intentionally skipped before queueing; they are not delayed or guaranteed
+to be processed later. This time-based sample is not random and is not a claim
+about all posts. Existing author filters, if configured, apply first.
+
+The reader continues consuming Jetstream and batches cursor checkpoints for
+skipped events. A crash before a filtered checkpoint can replay those events;
+after restart, a previously skipped event may be accepted. Accepted post
+insertion and cursor advancement remain one transaction. Sampling state is
+in-memory and starts fresh on reader restart. The dashboard's received event
+count and accepted-post count describe different populations: their difference
+also includes non-post and author-filtered events, so it is not a precise count
+of sampled-out posts. The dashboard does not currently display a separate
+sampling counter.
+
+Use the cap to keep this demo's work rate within observed capacity, not to
+assert full-feed capacity or complete coverage. The publisher's mode and author
+scope are separate settings; if unrestricted publication is enabled, matching
+sampled posts from any author can receive real labels. Monitor source lag,
+queues, retries, dead jobs, and disk; lower the cap or restore author filtering
+if the pipeline cannot keep up. The initial demo target is 10 posts/second and
+must be verified by a controlled canary on the actual VM.
+
 ## Dashboard and health
 
 The coordinator serves the dashboard and JSON metrics from the same loopback

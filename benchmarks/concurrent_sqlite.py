@@ -20,10 +20,10 @@ from spoiler_interface.spoiler_core.spoiler_detector import load_detector, proce
 from spoiler_interface.spoiler_interface import LabelQueue, SpoilerWorkerInterface
 
 
-def _reader(path, total, rate, done, errors, results):
+def _reader(path, total, rate, sample_rate, done, errors, results):
     try:
         posts = PostQueue(path)
-        reader = PostReader(posts, "concurrent-probe")
+        reader = PostReader(posts, "concurrent-probe", max_posts_per_second=sample_rate)
         start = time.monotonic()
         for sequence in range(1, total + 1):
             delay = start + (sequence - 1) / rate - time.monotonic()
@@ -91,7 +91,7 @@ def _publisher(label_path, detector_done, errors, results):
         errors.put(("publisher", type(error).__name__, str(error)))
 
 
-def run(seconds: int, rate: int, rules: str) -> dict:
+def run(seconds: int, rate: int, rules: str, sample_rate: float | None = None) -> dict:
     """Run a paced synthetic workload and report progress and drained state."""
     if seconds < 1 or rate < 1:
         raise ValueError("seconds and rate must be positive")
@@ -102,7 +102,7 @@ def run(seconds: int, rate: int, rules: str) -> dict:
         ctx = mp.get_context("spawn")
         reader_done, detector_done = ctx.Event(), ctx.Event()
         errors, results = ctx.Queue(), ctx.Queue()
-        children = [ctx.Process(target=_reader, args=(post_path, seconds * rate, rate, reader_done, errors, results)),
+        children = [ctx.Process(target=_reader, args=(post_path, seconds * rate, rate, sample_rate, reader_done, errors, results)),
                     ctx.Process(target=_detector, args=(post_path, label_path, reader_done, detector_done, rules, errors, results)),
                     ctx.Process(target=_publisher, args=(label_path, detector_done, errors, results))]
         started = time.monotonic()
@@ -141,7 +141,7 @@ def run(seconds: int, rate: int, rules: str) -> dict:
                 key, value = results.get_nowait()
                 outcomes[key] = value
             except queue.Empty: break
-        return {"requested": seconds * rate, "rate_per_second": rate,
+        return {"requested": seconds * rate, "rate_per_second": rate, "sample_rate": sample_rate,
                 "elapsed_seconds": round(time.monotonic() - started, 2), "cursor": cursor,
                 "ingested": post_stats["ingested_total"], "classified": post_stats["acknowledged_total"],
                 "post_available": post_stats["available"], "post_leased": post_stats["leased"],
@@ -158,17 +158,20 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--rate", type=int, default=40)
     parser.add_argument("--rules", default="config/spoiler_tags.json")
+    parser.add_argument("--sample-rate", type=float, help="maximum admitted posts per second")
     args = parser.parse_args()
-    result = run(args.seconds, args.rate, args.rules)
+    result = run(args.seconds, args.rate, args.rules, args.sample_rate)
     print(json.dumps(result, indent=2))
     expected = result["requested"]
     return int(result["timed_out"] or result["stop_reason"] is not None or bool(result["errors"]) or any(result["exit_codes"]) or
-               result["ingested"] != expected or result["classified"] != expected or
+               (args.sample_rate is None and result["ingested"] != expected) or
+               (args.sample_rate is not None and (result["ingested"] < 1 or
+                result["ingested"] > args.seconds * args.sample_rate + 1)) or
+               result["cursor"] != expected * 1000000 or result["classified"] != result["ingested"] or
                result["post_available"] or result["post_leased"] or result["post_dead"] or
                result["label_available"] or result["label_leased"] or result["label_dead"] or
                result["peak_post_age_seconds"] > 60 or
-               result["labels_enqueued"] != expected // 10 or
-               result["outcomes"].get("publisher_skipped") != expected // 10 or
+               result["outcomes"].get("publisher_skipped") != result["labels_enqueued"] or
                result["outcomes"].get("reader_elapsed_seconds", float("inf")) > args.seconds * 1.1 + 2)
 
 

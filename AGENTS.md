@@ -100,6 +100,10 @@ behavior to the owning interface and exercise it through that public API.
   reclaim under the same worker ID. The handoff adapter forwards that captured
   count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
+- Optional `reader.max_posts_per_second` intentionally samples live post-create
+  events before queueing. Excess events are skipped, not queued; their batched
+  checkpoints can replay after a crash. Omit it for uncapped ingestion. Never
+  claim the sampled demo covers every post.
   With an author filter, discarded-event checkpoints may be batched; a crash
   can replay discarded events since the last checkpoint. Preserve received
   event counts when flushing a batch and never defer accepted post inserts.
