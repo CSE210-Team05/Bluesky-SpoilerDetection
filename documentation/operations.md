@@ -79,6 +79,52 @@ file on each snapshot refresh, normally about every 0.5 seconds, and the browser
 polls once per second. A failed refresh retains the last good snapshot. Thus
 the dashboard values cannot confirm the rules already loaded by a worker.
 
+### Scheduled rule configuration (planned)
+
+The scheduled detection feature is being implemented incrementally. This
+section defines its configuration contract; the current detector does not yet
+validate or evaluate `scheduled_rules`.
+
+The tag-file format will accept an optional `scheduled_rules` array. Omitting
+it or using an empty array means no scheduled rules. The existing top-level
+`tags`, `label_value`, and `version` keep their current behavior and defaults.
+Top-level tags remain unscheduled, and every positive result uses the file's
+`label_value`, including matches from scheduled rules.
+
+Each scheduled rule must contain exactly these three fields; missing or unknown
+fields are invalid:
+
+| Field | Required value |
+| --- | --- |
+| `tags` | Non-empty array of keyword strings. Trim surrounding whitespace, drop blanks, and remove exact duplicates while preserving order. At least one keyword must remain. |
+| `starts_at` | Timezone-aware start timestamp in the format below. |
+| `ends_at` | Timezone-aware end timestamp in the format below, strictly later than `starts_at` after UTC conversion. |
+
+Timestamps use whole-second RFC 3339: `YYYY-MM-DDTHH:MM:SS` followed by `Z`
+or a numeric offset `±HH:MM`, such as `-08:00`. Use an uppercase `T` separator
+and uppercase `Z` for UTC. Missing timezone information, fractional seconds,
+leap seconds, and invalid dates or offsets are rejected. Normalize both times
+to UTC; the resulting dates must be within UTC years 0001–9999.
+
+For example, a custom tag file can define these rules once scheduled detection
+is supported. The repository's default `config/spoiler_tags.json` stays as
+shown above.
+
+```json
+{
+  "tags": ["spoiler"],
+  "label_value": "spoiler",
+  "version": "keyword-v2",
+  "scheduled_rules": [
+    {
+      "tags": ["example movie", "example finale"],
+      "starts_at": "2026-12-10T18:00:00-08:00",
+      "ends_at": "2026-12-24T18:00:00-08:00"
+    }
+  ]
+}
+```
+
 ### Applying rule changes and recording configuration
 
 Workers load rules at startup. Apply rule changes with a coordinator restart:
