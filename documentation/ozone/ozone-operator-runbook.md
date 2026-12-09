@@ -60,25 +60,15 @@ issuing a label.
 
 The demo uses an Ubuntu VM in Azure West US 2. Its public DNS name is
 `team5-spoiler-ozone.westus2.cloudapp.azure.com`, and the labeler identity
-advertises that HTTPS endpoint. Azure allows HTTP and HTTPS publicly. The team
-added a temporary any-IP SSH rule; see the [VM connection guide](../deployment/deployment-vm-access.md)
-for its scope and removal. The VM is a temporary demo service, so its owner must
-monitor the Azure subscription and credit expiry.
+advertises that HTTPS endpoint. The VM is a temporary demo service, so its
+owner must monitor the Azure subscription and credit expiry.
 
-On the VM, `~/ozone-spoiler-demo/compose.yaml` defines PostgreSQL
-(`postgres:14.11-bookworm`) and Ozone (`ghcr.io/bluesky-social/ozone:0.1`).
-PostgreSQL stores its data in the `ozone-spoiler-demo_ozone-postgres` Docker
-volume. Ozone listens only on `127.0.0.1:3000`; Caddy's
-`/etc/caddy/Caddyfile` terminates HTTPS and reverse-proxies to that port.
-`compose.override.yaml` sets both containers to `restart: unless-stopped`,
-and Docker and Caddy are enabled at boot. The image tag is not immutable, so
-record the image digest before rebuilding if an exact version is needed.
-
-The VM's `ozone.env` and `postgres.env` contain service credentials and must
-remain private and outside Git. The Ozone signing key and existing database
-are part of the service's identity and history: preserve them securely; do not
-replace them with newly generated values when recovering this service. The
-Python pipeline and its SQLite queues run as a separate service from Ozone.
+[Azure deployment](../deployment/index.md) describes the containers, ports,
+files, and network rules on the VM, and [secrets handling](../deployment/secrets.md)
+lists where Ozone's credentials live. The Ozone signing key and existing
+database are part of the service's identity and history: preserve them
+securely, and do not replace them with newly generated values when recovering
+this service.
 
 An operator with authorized SSH access can inspect the existing deployment:
 
@@ -242,7 +232,8 @@ or raw configuration files when requesting help.
 
 **Do not omit `--input` from this live test.** Without it, the reader connects
 to the public Jetstream feed. The keyword detector is a prototype and matches
-unrelated posts containing `spoiler`; `--max-events` does not restrict authors.
+unrelated posts: the default rules include common words such as `dies` and
+`killed`. `--max-events` does not restrict authors.
 Use dry run for an unrestricted live feed. Controlled publishing limits labels to the configured publisher allowlist; see
 [labeling scope](../operations.md#labeling-scope).
 
@@ -282,12 +273,28 @@ what was checked, the date, and the outcome without recording credentials.
 
 ## 6. Correct a label
 
-In Ozone, find the post, open **Take Action**, and select **Label**. Deselect
-the highlighted `spoiler` chip and submit. Confirm the history says it was
-removed. Repeat the public query above: the tested service returned the label
-with `negated: True`. Check the subscribed account again after refresh and
-propagation. The tested UI workflow and its limits are documented in
-[publication evidence](ozone-publication-evidence.md#operator-correction-on-2026-12-05).
+Use this when a post was labeled by mistake, for example a spoiler-free review
+or a car's rear spoiler, or to retract a test label. The pipeline has no
+correction command; an authorized moderator corrects the label in Ozone's web
+interface. Correction is tracked further in
+[issue #22](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/issues/22).
+
+1. Sign in to Ozone and find the affected post by its Bluesky URL or AT URI.
+   Confirm the subject and its currently applied label.
+2. Open **Take Action**, choose **Label**, and deselect the highlighted
+   `spoiler` chip so it is no longer highlighted. Add a reason if useful.
+3. Submit, and confirm the moderation history reports `spoiler` as removed. The
+   action affects only the selected subject.
+4. Repeat the public query in step 5. The tested service returned the label
+   with `negated: True`: Ozone keeps a record with `neg: true` that retracts
+   the label, so a returned label record is not necessarily active.
+5. Check the post from the subscribed account with a **Warn** preference.
+   Refresh and allow time for the correction to propagate.
+
+Correcting a label does not erase the pipeline's published-label history. That
+history is why the pipeline does not send the same label again if it detects
+the same post version later. The tested workflow and its limits are documented
+in [publication evidence](ozone-publication-evidence.md#operator-correction-on-2026-12-05).
 
 ## 7. Troubleshooting and cleanup
 

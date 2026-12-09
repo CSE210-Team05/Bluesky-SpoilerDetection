@@ -22,7 +22,6 @@ nav:
       - Secrets handling: deployment/secrets.md
   - Ozone and labeling:
       - How labeling works: ozone/ozone-system-overview.md
-      - Ozone TL;DR: ozone/ozone-tldr.md
       - The spoiler label: spoiler-label.md
       - Subscribe to spoiler protection: subscription.md
       - Ozone operator runbook: ozone/ozone-operator-runbook.md

@@ -43,13 +43,12 @@ in dry-run mode an acknowledgement represents a simulation.
 
 ## Ozone and the Azure demo
 
-Start with the [system overview](ozone/ozone-system-overview.md) to understand
+Start with [how labeling works](ozone/ozone-system-overview.md) to understand
 how Jetstream, the Python pipeline, Ozone, and a subscribed client fit together.
 The VM and its labeler are temporary; dated observations do not guarantee
 current availability.
 
-For a quick architectural view, see [Ozone: TL;DR](ozone/ozone-tldr.md) and
-[Azure deployment](deployment/index.md).
+For the hosting layout, see [Azure deployment](deployment/index.md).
 
 Choose a guide for your task:
 
