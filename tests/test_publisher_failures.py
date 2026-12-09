@@ -268,6 +268,8 @@ def test_main_requires_an_explicit_mode(tmp_path: Path) -> None:
 
 LIVE_ARGS = [
     "--live",
+    "--publication-scope",
+    "unrestricted",
     "--pds-url",
     "https://pds.example.test",
     "--labeler-did",

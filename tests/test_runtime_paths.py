@@ -566,7 +566,9 @@ def test_component_specs_cover_disabled_and_legacy_endpoint_branches(tmp_path: P
     config = _pipeline_config(tmp_path)
     config["detectors"]["workers"] = 1
     config["publishers"]["workers"] = 1
-    config["publishers"]["dry_run"] = False
+    config["publishers"].pop("dry_run", None)
+    config["publishers"]["mode"] = "controlled"
+    config["publishers"]["author_dids"] = ["did:plc:tester"]
     config["publishers"]["live"] = {
         "pds_url": "https://pds.example.test",
         "labeler_did": "did:plc:ozonelabeler",

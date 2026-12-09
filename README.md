@@ -19,13 +19,10 @@ reader -> SQLite post queue -> detector workers -> SQLite label queue -> publish
 
 The live reader rotates across Bluesky's public Jetstream JSON WebSockets and
 asks each server for `app.bsky.feed.post` events only. JSON Lines replay remains
-available for development. Publishers run in dry-run mode by default; setting
-`publishers.dry_run` to `false` publishes through an Ozone labeler using
-credentials from the environment (see
-[Live label publishing](documentation/operations.md#live-label-publishing)).
-Live publishing from live Jetstream requires either a `reader.author_dids`
-allowlist or an explicit `publishers.allow_public_labeling: true`; see
-[Labeling scope](documentation/operations.md#labeling-scope).
+available for development. Publishers default to dry-run. Explicit `controlled` mode limits live labels
+to approved author DIDs; explicit `unrestricted` mode allows all authors.
+See [Live label publishing](documentation/operations.md#live-label-publishing)
+for configuration and migration from older live settings.
 
 ## Try the pipeline locally
 

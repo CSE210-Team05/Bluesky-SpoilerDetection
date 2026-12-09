@@ -62,8 +62,9 @@ behavior to the owning interface and exercise it through that public API.
 - Post and label job IDs are deterministic. Preserve their identity inputs.
 - A positive detection must be inserted durably into the label queue before its
   source post is acknowledged. Reversing that order can lose labels.
-- Publisher dry run is the default when `publishers.dry_run` is omitted; only
-  an explicit boolean `false` enables live publication.
+- Publisher mode defaults to `dry-run`; `controlled` requires an approved
+  author DID list and `unrestricted` deliberately enables live publication.
+  Reject legacy live settings and conflicting mode/allowlist settings.
 - A publication is acknowledged only after the publishing client succeeds.
   Ozone's `DuplicateExternalId` counts as success because the label job ID is
   sent as `externalId`.
@@ -89,11 +90,11 @@ behavior to the owning interface and exercise it through that public API.
   reclaim under the same worker ID. The handoff adapter forwards that captured
   count; callers must not fetch a newer count when completing older work.
 - Stream cursor advancement and accepted post insertion are one transaction.
-- `reader.author_dids`, when set, restricts accepted post creates to those
-  DIDs; dropped events still advance the cursor. The coordinator refuses live
-  publishing from live Jetstream unless `reader.author_dids` is non-empty or
-  `publishers.allow_public_labeling` is `true`. Keep `config/pipeline.json`
-  dry-run with neither value; live settings belong in a temporary config.
+- `reader.author_dids` independently filters ingestion. Controlled publishing
+  checks the author in the post AT URI at the publisher, including queued and
+  replayed jobs. Skip unapproved or malformed identities with a valid claim;
+  do not count skips as publications or retain published idempotency records.
+  Skipped counts are logged per batch, and replay can enqueue them again.
 - The post URI, CID, and label value form the label publication identity.
 - Original post text follows positive detections into the label queue.
   Recent spoiler history includes only acknowledged publications and retains
@@ -230,7 +231,7 @@ python coordinator.py --input event.jsonl
 python coordinator.py --max-events 100
 ```
 
-Live publishing (`publishers.dry_run: false`) additionally requires a
+Live publishing (`publishers.mode: controlled` or `unrestricted`) requires a
 `publishers.live` block and the two credential environment variables; see
 `documentation/operations.md`. Tests must use an injected transport and
 never contact a real labeler.

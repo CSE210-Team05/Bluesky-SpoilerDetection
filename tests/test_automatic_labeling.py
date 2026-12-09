@@ -336,3 +336,31 @@ def test_same_post_from_two_jetstream_sequences_is_published_once(
     assert label_metrics["enqueued_total"] == label_metrics["published_total"] == 1
     assert len(ozone.attempts) == len(ozone.accepted) == 1
     assert ozone.accepted[0]["body"]["externalId"] == expected_job_id("positive")
+
+
+def test_controlled_publisher_filters_after_public_ingestion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both authors are detected, but only the approved one reaches Ozone."""
+    posts = PostQueue(tmp_path / "posts.sqlite3")
+    labels = LabelQueue(tmp_path / "labels.sqlite3")
+    ozone = FakeOzone(tmp_path / "ozone")
+    events = [
+        post_event(1, rkey="approved", text=POSITIVE_TEXT),
+        post_event(2, rkey="stranger", text=POSITIVE_TEXT, did=STRANGER),
+    ]
+    for event in events:
+        event["commit"]["cid"] = "bafyreibwzif2mcxw"
+    assert ingest_from_websocket(posts, events, monkeypatch, author_dids=None)["accepted"] == 2
+    assert detect_all(posts, labels)["positive"] == 2
+    result = publisher.process_once(
+        labels, live_client(ozone), "controlled-publisher", batch_size=2,
+        author_dids=frozenset({TESTER}),
+    )
+    assert result["published"] == result["skipped"] == 1
+    assert [entry["body"]["subject"]["uri"] for entry in ozone.accepted] == [
+        post_uri("approved")
+    ]
+    metrics = labels.metrics()
+    assert metrics["available"] == metrics["leased"] == 0
+    assert metrics["published_total"] == 1
