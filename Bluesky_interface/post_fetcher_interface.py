@@ -30,6 +30,10 @@ def jetstream_subscription_url(endpoint: str) -> str:
     return build_jetstream_url(endpoint)
 
 
+class PostQueueBusy(sqlite3.OperationalError):
+    """A claim could not acquire the post queue's SQLite writer lock."""
+
+
 def normalize_author_dids(raw: Any) -> frozenset[str] | None:
     """Validate an optional author allowlist for accepted post-create events.
 
@@ -256,7 +260,13 @@ class PostQueue:
 
     @staticmethod
     def _begin(connection: sqlite3.Connection) -> None:
-        connection.execute("BEGIN IMMEDIATE")
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", 0)
+            if code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise PostQueueBusy("post queue is temporarily busy") from error
+            raise
 
     @classmethod
     def _increment_metric(
@@ -428,12 +438,12 @@ class PostQueue:
     ) -> list[ClaimedPost]:
         if limit < 1:
             raise ValueError("limit must be positive")
-        timestamp = time.time() if now is None else now
-        lease_until = timestamp + lease_seconds
         claim_started = time.perf_counter()
 
         with self._connect() as connection:
             self._begin(connection)
+            timestamp = time.time() if now is None else now
+            lease_until = timestamp + lease_seconds
             try:
                 rows = connection.execute(
                     """
@@ -509,9 +519,9 @@ class PostQueue:
     ) -> bool:
         if outcome not in {"positive", "negative"}:
             raise ValueError("outcome must be 'positive' or 'negative'")
-        timestamp = time.time() if now is None else now
         with self._connect() as connection:
             self._begin(connection)
+            timestamp = time.time() if now is None else now
             try:
                 row = connection.execute(
                     """
@@ -563,9 +573,9 @@ class PostQueue:
         max_attempts: int = 5,
         now: float | None = None,
     ) -> bool:
-        timestamp = time.time() if now is None else now
         with self._connect() as connection:
             self._begin(connection)
+            timestamp = time.time() if now is None else now
             try:
                 row = connection.execute(
                     """

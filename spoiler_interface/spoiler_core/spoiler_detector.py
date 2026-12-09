@@ -15,10 +15,11 @@ from pathlib import Path
 import re
 import signal
 import socket
+import sys
 import time
 from typing import Iterable
 
-from Bluesky_interface.post_fetcher_interface import PostQueue
+from Bluesky_interface.post_fetcher_interface import PostQueue, PostQueueBusy
 from spoiler_interface.rules import ScheduledRule, load_rules
 from spoiler_interface.spoiler_interface import (
     PostIdentifier,
@@ -157,11 +158,17 @@ def main(argv: list[str] | None = None) -> int:
             max_pending_writes=args.write_buffer_size,
         ) as worker_interface:
             while not stop_requested:
-                counts = process_once(
-                    worker_interface,
-                    detector,
-                    batch_size=args.batch_size,
-                )
+                try:
+                    counts = process_once(
+                        worker_interface,
+                        detector,
+                        batch_size=args.batch_size,
+                    )
+                except PostQueueBusy:
+                    print("post queue claim busy; retrying", file=sys.stderr, flush=True)
+                    if not stop_requested:
+                        time.sleep(args.poll_seconds)
+                    continue
                 if args.once:
                     persisted = worker_interface.flush()
                     counts.update(persisted)
