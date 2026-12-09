@@ -10,8 +10,13 @@ under `data/` are used for verification.
 The feature base after Steps 1–7 is
 `e8c14d185b4ba39451698bfe85977495eaf4a23d`. Step 8 adds reproducible supplementary
 measurement and evidence in implementation commit
-`e553204084aacb63f75b4772c3de2b35ee7c365d`. Its Linux CI source and artifact
-references will be recorded after the implementation branch is tested.
+`e553204084aacb63f75b4772c3de2b35ee7c365d`. The measurement run uses PR head
+`f8687e99ab4b786f50d59485913db2ab59c8ed14` and CI merge source
+`fec4d483c7db4add86a9e213804b088449e7f9e7`, recorded in scheduled JSON.
+The evidence is presented in
+[draft PR #87](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/87)
+against `31-feat-schedule-spoilers-in-advance`; the issue remains open pending
+human acceptance and merge.
 
 | Step | Implementation PR |
 | --- | --- |
@@ -22,6 +27,7 @@ references will be recorded after the implementation branch is tested.
 | Per-item scheduled classification | [#83](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/83) |
 | Controlled tests and bounded restart | [#84](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/84) |
 | Documentation audit | [#86](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/86) |
+| Validation and supplementary evidence | [#87](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/pull/87) |
 
 The original post URI, CID, and label value still determine label identity.
 Positive source jobs are acknowledged only after durable label insertion.
@@ -44,6 +50,7 @@ classification does not read the current clock.
 | Same-worker expired lease | No unscheduled tags; `("spoiler",)` at `[10,20)`; label `spoiler`; version `test-v1`. |
 | Coordinator restart | No unscheduled tags; `("orbitfall",)` at `[10,20)`; label `spoiler`; version `scheduled-restart-v1`. |
 | Worker CLI | Unscheduled `("spoiler",)`; scheduled `("finale",)` at `[0,1)`; label `cw`; version `scheduled-config-v1`. |
+| Overlapping matching | Unscheduled `("always","shared")`; scheduled `("shared","second","Movie")` at `[10,20)` and `("first","second","movie")` at `[5,25)`; label `spoiler`; version `keyword-v1`. |
 | Supplementary throughput | No unscheduled tags; `("spoiler",)` at `[10,20)`; label `spoiler`; version `scheduled-throughput-v1`; every intake timestamp `15`. |
 
 For `[10,20)`, the same worker processes matching posts received at
@@ -83,16 +90,28 @@ supervision state stay in temporary directories.
 
 ## Validation results
 
-Step 8 validation is in progress. The preceding
-[Linux run 48210847409](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/actions/runs/48210847409)
-verified the controlled matrix on source `483a935ade1c5f832385b6cbefb0c3ef966d69a3`:
-446 unit/integration tests passed on each of Python 3.11 and 3.13, coverage was
-92.83%, and lint, strict docs, throughput, Chromium E2E, and Required quality
-gate passed. That run predates the supplementary measurement.
+[Linux measurement run 48212729798](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/actions/runs/48212729798)
+passed on the CI source above. Both Python 3.11 and 3.13 ran all POSIX tests,
+including the bounded coordinator restart and descendant cleanup:
+
+| Check | Observed result |
+| --- | --- |
+| Python 3.11 unit/integration | 449 passed, 2 deselected; 92.83% combined coverage. |
+| Python 3.13 unit/integration | 449 passed, 2 deselected; 92.83% combined coverage. |
+| Full Pylint | Passed. |
+| Strict MkDocs | Passed. |
+| Required throughput | Passed at 271.295900 events/s. |
+| Supplementary scheduled measurement | Completed 250 real positive publications; 92.725064 events/s, below the informational reference threshold. |
+| Chromium E2E | Passed. |
+| Required quality gate | Passed. |
+
+Coverage artifacts:
+[Python 3.11](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/actions/runs/48212729798/artifacts/16241641511)
+and [Python 3.13](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/actions/runs/48212729798/artifacts/16241256862).
 
 This workspace is Windows with Python 3.13.5 and has no installed WSL distro
 or container runtime. A complete local POSIX gate cannot run here. The final
-PR's Linux CI executes the POSIX subprocess tests and every required command;
+PR's Linux CI executed the POSIX subprocess tests and every required command;
 CI evidence is reported separately from native Windows results.
 
 Native verification on measurement source `e553204084aacb63f75b4772c3de2b35ee7c365d`:
@@ -130,7 +149,26 @@ Ubuntu runner/Python interpreter. The `pipeline-performance` artifact contains
 Scheduled JSON also records source commit, normalized rules, rule count,
 runtime, fixed timestamp, and observed completion counters.
 
-Artifact links and observed throughput will be recorded after the final run.
+The paired
+[pipeline-performance artifact](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/actions/runs/48212729798/artifacts/16240058672)
+was downloaded for inspection and retained locally in the ignored
+`performance-results/step8-linux/` directory. Runtime: Python 3.13.18,
+`Linux-7.0.0-1020-azure-x86_64-with-glibc2.43`.
+
+| Measurement | Events | Elapsed seconds | Events/s | Comparison with 100 events/s |
+| --- | --- | --- | --- | --- |
+| Required baseline | 250 | 0.921503 | 271.295900 | Passed. |
+| Supplementary scheduled | 250 | 2.696143 | 92.725064 | Below the reference threshold; completion succeeded. |
+
+The supplementary counters report 250 ingested, acknowledged, positive labels,
+and publications, with zero remaining jobs. Its profile records 250 real
+`detect()` calls. SQLite commits take 0.629 seconds of the baseline's
+0.919-second profile and 2.228 seconds of the scheduled run's 2.693-second
+profile; scheduled classification takes about 0.001 seconds. These single
+250-event samples do not establish a general scheduling cost. The profiles
+show where each run spent time, and the lower supplementary result is retained
+without a manual rerun or threshold change.
+
 The supplementary result's `passed` field is only a comparison with the
 baseline threshold; it is not a new scheduled throughput gate. Failed or missing
 supplementary execution is unverified, even if the required baseline passes.
@@ -152,7 +190,7 @@ and publications, with zero remaining jobs. SQLite execution accounts for
 6.213 seconds of the baseline's 7.232-second profile and 6.075 seconds of the
 scheduled run's 7.110-second profile. No threshold was lowered and no noisy
 measurement was rerun. These native values do not establish POSIX capacity;
-the final Linux baseline must pass its own required gate.
+the Linux baseline passed its own required gate as recorded above.
 
 ## Reproduce
 
