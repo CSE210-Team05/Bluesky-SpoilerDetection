@@ -447,11 +447,19 @@ def _bounded_pipeline_config(directory: Path, tags: Path) -> Path:
     config["metrics"].update(open_browser=False)
     config["supervision"].update(
         poll_seconds=0.01, max_restarts=0, shutdown_timeout_seconds=3,
+        status_file=str(directory / "supervisor-status.json"),
     )
     path = directory / "pipeline.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     coordinator.load_config(path)
     return path
+
+
+def test_bounded_fixture_keeps_supervision_state_in_temporary_directory(tmp_path: Path) -> None:
+    tags = tmp_path / "tags.json"
+    tags.write_text(json.dumps({"tags": ["orbitfall"]}), encoding="utf-8")
+    path = _bounded_pipeline_config(tmp_path, tags)
+    assert coordinator.status_file_path(coordinator.load_config(path)).parent == tmp_path
 
 
 @pytest.mark.skipif(os.name != "posix", reason="bounded harness owns POSIX process groups")
