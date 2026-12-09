@@ -30,8 +30,10 @@ nav:
   - Testing and verification:
       - Quality gates: quality-gates.md
       - Controlled live test: deployment/deployment-live-test.md
+      - Evidence index: evidence.md
       - Ozone publication evidence: ozone/ozone-publication-evidence.md
       - Automatic detection evidence: automatic-detection-evidence.md
+  - Roadmap and open items: roadmap.md
 
 extra_javascript:
   - javascripts/mermaid.js

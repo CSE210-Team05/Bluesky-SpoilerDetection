@@ -32,7 +32,7 @@ service. To check it against the running deployment, use the
 
 The automated test checks only the deployed service. It cannot check a commit
 before it is deployed, because it reads the systemd service's process and
-configuration.
+configuration. Both gaps are recorded on the [roadmap](../roadmap.md).
 
 ## Automated controlled live test
 
