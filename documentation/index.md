@@ -13,6 +13,9 @@ protect it:
 - [Operations](operations.md) explains local startup, configuration, and metrics.
 - [Quality gates](quality-gates.md) documents coverage and throughput requirements.
 
+If a term such as DID, PDS, CID, or labeler is unfamiliar, see the
+[glossary](glossary.md).
+
 The full design rationale remains in
 [`architecture.md`](https://github.com/CSE210-Team05/Bluesky-SpoilerDetection/blob/main/architecture.md),
 and contributor workflow is in

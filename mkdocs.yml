@@ -10,23 +10,29 @@ theme:
   name: readthedocs
 
 nav:
-  - Home: index.md
-  - Pipeline: pipeline.md
-  - MVP spoiler label: spoiler-label.md
-  - Subscribe to spoiler protection: subscription.md
-  - Operations: operations.md
-  - Ozone and Azure:
-      - System overview: ozone/ozone-system-overview.md
-      - Ozone TL;DR: ozone/ozone-tldr.md
+  - Start here:
+      - Overview: index.md
+      - Glossary: glossary.md
+  - Architecture:
+      - Pipeline: pipeline.md
+  - Deployment (Azure):
       - Azure VM TL;DR: deployment/deployment-azure-vm-tldr.md
       - Pipeline deployment TL;DR: deployment/deployment-pipeline-tldr.md
       - VM access: deployment/deployment-vm-access.md
-      - Pipeline deployment: deployment/deployment-pipeline.md
-      - Controlled live test: deployment/deployment-live-test.md
+      - Releases and rollback: deployment/deployment-pipeline.md
+  - Ozone and labeling:
+      - How labeling works: ozone/ozone-system-overview.md
+      - Ozone TL;DR: ozone/ozone-tldr.md
+      - The spoiler label: spoiler-label.md
+      - Subscribe to spoiler protection: subscription.md
       - Ozone operator runbook: ozone/ozone-operator-runbook.md
+  - Operations:
+      - Run and configure: operations.md
+  - Testing and verification:
+      - Quality gates: quality-gates.md
+      - Controlled live test: deployment/deployment-live-test.md
       - Ozone publication evidence: ozone/ozone-publication-evidence.md
-  - Quality gates: quality-gates.md
-  - Automatic detection evidence: automatic-detection-evidence.md
+      - Automatic detection evidence: automatic-detection-evidence.md
 
 extra_javascript:
   - javascripts/mermaid.js
@@ -34,6 +40,7 @@ extra_javascript:
 markdown_extensions:
   - fenced_code
   - admonition
+  - def_list
   - tables
   - toc:
       permalink: true
