@@ -119,7 +119,7 @@ compatible.
    `Bluesky_interface/post_fetcher_interface.py`. No database migration is
    needed for this plan.
 
-### 3. Parse and Validate Rules
+### 3. Parse and Validate Rules — DONE
 
 1. Add `spoiler_interface/rules.py` as the public configuration parser shared
    by the coordinator and detector. Define immutable normalized rule values
