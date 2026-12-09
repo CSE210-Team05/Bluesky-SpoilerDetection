@@ -42,15 +42,20 @@ macOS; other operating systems fail startup.
 
 ### Spoiler tags
 
-The default detector rules are in `config/spoiler_tags.json`:
+The default detector rules are in `config/spoiler_tags.json`. The file lists
+common spoiler words and phrases, such as `spoiler alert`, `plot twist`,
+`dies`, `killed`, and `season finale`. A shortened version:
 
 ```json
 {
-  "tags": ["spoiler"],
+  "tags": ["spoiler", "spoilers ahead", "spoiler alert", "plot twist", "dies", "killed"],
   "label_value": "spoiler",
-  "version": "keyword-v1"
+  "version": "keyword-v2"
 }
 ```
+
+The list is broad on purpose. Words like `died` and `killed` also match posts
+that are not about media, so expect some false positives.
 
 | Field | Purpose | Default if omitted |
 | --- | --- | --- |
